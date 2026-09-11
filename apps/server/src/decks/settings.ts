@@ -1,5 +1,6 @@
+import { withStorageLock } from '../core/operations.js';
 import path from 'node:path';
-import type { AppConfig } from '../core/types.js';
+import type { AgentSandboxSettings, AppConfig } from '../core/types.js';
 import { readJson, writeJson } from '../core/storage.js';
 
 export interface AppSettings {
@@ -8,6 +9,7 @@ export interface AppSettings {
     memberModel?: string;
     adminModel?: string;
     timeoutMs?: number;
+    sandbox?: AgentSandboxSettings;
   };
   scaffolds?: {
     defaultKey?: string;
@@ -43,27 +45,29 @@ export class SettingsService {
   }
 
   async update(input: AppSettings): Promise<AppSettings> {
-    const current = await this.load();
-    const next: AppSettings = {
-      ...current,
-      agent: {
-        ...current.agent,
-        ...normalizeAgentSettings(input.agent ?? {}),
-      },
-    };
-    const scaffoldSettings = normalizeScaffoldSettings(input.scaffolds);
-    if (scaffoldSettings) {
-      next.scaffolds = {
-        defaultKey: scaffoldSettings.defaultKey ?? current.scaffolds?.defaultKey,
-        items: {
-          ...(current.scaffolds?.items ?? {}),
-          ...(scaffoldSettings.items ?? {}),
+    return withStorageLock(this.filePath, async () => {
+      const current = await this.load();
+      const next: AppSettings = {
+        ...current,
+        agent: {
+          ...current.agent,
+          ...normalizeAgentSettings(input.agent ?? {}),
         },
       };
-    }
-    await writeJson(this.filePath, next);
-    applySettings(this.config, next);
-    return next;
+      const scaffoldSettings = normalizeScaffoldSettings(input.scaffolds);
+      if (scaffoldSettings) {
+        next.scaffolds = {
+          defaultKey: scaffoldSettings.defaultKey ?? current.scaffolds?.defaultKey,
+          items: {
+            ...(current.scaffolds?.items ?? {}),
+            ...(scaffoldSettings.items ?? {}),
+          },
+        };
+      }
+      await writeJson(this.filePath, next);
+      applySettings(this.config, next);
+      return next;
+    });
   }
 }
 
@@ -74,6 +78,7 @@ export function formatSettings(config: AppConfig, persisted: AppSettings = {}) {
       memberModel: config.agent.memberModel,
       adminModel: config.agent.adminModel,
       timeoutMs: config.agent.timeoutMs,
+      sandbox: config.agent.sandbox,
       persisted: persisted.agent ?? {},
     },
     scaffolds: persisted.scaffolds ?? {},
@@ -86,7 +91,6 @@ export function formatSettings(config: AppConfig, persisted: AppSettings = {}) {
     },
     database: {
       enabled: Boolean(config.database.url),
-      langgraphSchema: config.database.langgraphSchema,
     },
     smtp: {
       enabled: Boolean(config.smtp),
@@ -104,6 +108,7 @@ function applySettings(config: AppConfig, settings: AppSettings): void {
   if (agent.memberModel) config.agent.memberModel = agent.memberModel;
   if (agent.adminModel) config.agent.adminModel = agent.adminModel;
   if (agent.timeoutMs) config.agent.timeoutMs = agent.timeoutMs;
+  if (agent.sandbox) config.agent.sandbox = { ...config.agent.sandbox, ...agent.sandbox };
   if (settings.scaffolds?.defaultKey) config.scaffoldKey = settings.scaffolds.defaultKey;
 }
 
@@ -114,7 +119,19 @@ function normalizeAgentSettings(agent: AppSettings['agent']): NonNullable<AppSet
   if (typeof agent?.adminModel === 'string' && agent.adminModel.trim()) next.adminModel = agent.adminModel.trim();
   const timeoutMs = agent?.timeoutMs;
   if (Number.isInteger(timeoutMs) && Number(timeoutMs) > 0) next.timeoutMs = Number(timeoutMs);
+  const sandbox = normalizeSandboxSettings(agent?.sandbox);
+  if (sandbox) next.sandbox = sandbox;
   return next;
+}
+
+export function normalizeSandboxSettings(value: unknown): AgentSandboxSettings | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const next: AgentSandboxSettings = {};
+  for (const key of ['enabled', 'network', 'python', 'javascript'] as const) {
+    if (typeof record[key] === 'boolean') next[key] = record[key];
+  }
+  return Object.keys(next).length ? next : undefined;
 }
 
 function normalizeScaffoldSettings(input: AppSettings['scaffolds']): AppSettings['scaffolds'] | undefined {

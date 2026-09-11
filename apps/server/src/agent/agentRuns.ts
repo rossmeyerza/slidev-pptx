@@ -1,3 +1,4 @@
+import { withStorageLock } from '../core/operations.js';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { AgentRunRecord, AgentRunStatus, AppConfig } from '../core/types.js';
@@ -10,6 +11,12 @@ import { readJson, writeJson } from '../core/storage.js';
 export class AgentRunService {
   private readonly runsPath: string;
   private readonly controllers = new Map<string, AbortController>();
+  private readonly committing = new Set<string>();
+
+  beginCommit(id: string): void {
+    this.controllers.get(id)?.signal.throwIfAborted();
+    this.committing.add(id);
+  }
 
   constructor(
     private readonly config: AppConfig,
@@ -19,55 +26,64 @@ export class AgentRunService {
   }
 
   async start(input: { deckId: string; model: string; roleScope: 'admin' | 'member'; controller: AbortController }): Promise<AgentRunRecord> {
-    const record: AgentRunRecord = {
-      id: randomUUID(),
-      deckId: input.deckId,
-      threadId: input.deckId,
-      status: 'running',
-      model: input.model,
-      roleScope: input.roleScope,
-      startedAt: new Date().toISOString(),
-    };
-    this.controllers.set(record.id, input.controller);
+    return withStorageLock(this.runsPath, async () => {
+      const record: AgentRunRecord = {
+        id: randomUUID(),
+        deckId: input.deckId,
+        threadId: input.deckId,
+        status: 'running',
+        model: input.model,
+        roleScope: input.roleScope,
+        startedAt: new Date().toISOString(),
+      };
+      this.controllers.set(record.id, input.controller);
 
-    if (this.pool) await this.insertDbRun(record);
-    else await this.writeJsonRun(record);
-    return record;
+      if (this.pool) await this.insertDbRun(record);
+      else await this.writeJsonRun(record);
+      return record;
+    });
   }
 
   async finish(id: string, status: Exclude<AgentRunStatus, 'running'>, error?: string): Promise<AgentRunRecord | null> {
-    this.controllers.delete(id);
-    const endedAt = new Date().toISOString();
-    if (this.pool) {
-      const result = await this.pool.query(
-        `
-          update agent_run
-          set status = $2,
-              ended_at = $3,
-              error = $4
-          where id = $1
-          returning *
-        `,
-        [id, status, endedAt, error ?? null],
-      );
-      return result.rowCount ? rowToRun(result.rows[0]) : null;
-    }
+    return withStorageLock(this.runsPath, async () => {
+      this.controllers.delete(id);
+      this.committing.delete(id);
+      const endedAt = new Date().toISOString();
+      if (this.pool) {
+        const result = await this.pool.query(
+          `
+            update agent_run
+            set status = $2,
+                ended_at = $3,
+                error = $4
+            where id = $1 and status = 'running'
+            returning *
+          `,
+          [id, status, endedAt, error ?? null],
+        );
+        return result.rowCount ? rowToRun(result.rows[0]) : this.get(id);
+      }
 
-    const runs = await this.readJsonRuns();
-    let updated: AgentRunRecord | null = null;
-    await writeJson(this.runsPath, runs.map((run) => {
-      if (run.id !== id) return run;
-      updated = { ...run, status, endedAt, error };
+      const runs = await this.readJsonRuns();
+      let updated: AgentRunRecord | null = null;
+      await writeJson(this.runsPath, runs.map((run) => {
+        if (run.id !== id) return run;
+        updated = run.status === 'running' ? { ...run, status, endedAt, error } : run;
+        return updated;
+      }));
       return updated;
-    }));
-    return updated;
+    });
   }
 
-  async cancel(id: string): Promise<AgentRunRecord | null> {
-    const existing = await this.get(id);
-    if (!existing || existing.status !== 'running') return existing;
-    this.controllers.get(id)?.abort(new Error('Agent run canceled'));
-    return this.finish(id, 'canceled', 'Canceled by user');
+  async cancel(id: string, deckId: string): Promise<AgentRunRecord | null> {
+    return withStorageLock(this.runsPath, async () => {
+      const existing = await this.get(id);
+      if (!existing || existing.deckId !== deckId) throw Object.assign(new Error('Agent run not found'), { statusCode: 404 });
+      if (existing.status !== 'running') return existing;
+      if (this.committing.has(id)) throw Object.assign(new Error('The agent is saving its completed edit. Cancellation is no longer available.'), { statusCode: 409 });
+      this.controllers.get(id)?.abort(new Error('Agent run canceled'));
+      return this.finish(id, 'canceled', 'Canceled by user');
+    });
   }
 
   async list(deckId: string): Promise<AgentRunRecord[]> {

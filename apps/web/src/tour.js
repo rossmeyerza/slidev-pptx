@@ -1,8 +1,8 @@
 // @ts-check
 // Guided onboarding tours built on driver.js. Two short tours: the dashboard
 // tour (what the product is, how to start) and a workbench mini-tour (live
-// preview + chat) that fires on the first workbench visit. Both are
-// re-runnable; auto-start is remembered per browser in localStorage.
+// preview + chat). Tours start from the Quick tour button so they do not
+// interrupt editing or form entry.
 import { driver } from 'driver.js';
 import 'driver.js/dist/driver.css';
 
@@ -56,7 +56,7 @@ export function startDashboardTour() {
       element: '[data-tour="hero"]',
       popover: {
         title: 'Welcome to Deckhand',
-        description: 'Decks here are written by an AI agent you brief in plain language. This 30-second tour shows the workflow.',
+        description: 'Find your presentations here. Use New deck to start from a template, or open a deck to continue editing.',
         side: 'bottom',
         align: 'start',
       },
@@ -65,7 +65,7 @@ export function startDashboardTour() {
       element: '[data-tour="start-deck"]',
       popover: {
         title: 'Start a deck',
-        description: 'Give it a title, pick a branded template, and add a one-line brief. The agent drafts the opening slides for you — usually in under a minute.',
+        description: 'Open this section, give your deck a title, and choose a template. You can add an optional brief. Use the chat to develop the content after creation.',
         side: 'bottom',
         align: 'start',
       },
@@ -82,8 +82,8 @@ export function startDashboardTour() {
     {
       element: '[data-tour="recent-decks"]',
       popover: {
-        title: 'Pick up where you left off',
-        description: 'Open any deck to work on it with the agent, share a client link, or export a pixel-perfect PPTX. That’s the whole loop — enjoy!',
+        title: 'Find your next task',
+        description: 'Search by title or filter by status. Open a deck to edit, share, or export it.',
         side: 'top',
         align: 'start',
       },

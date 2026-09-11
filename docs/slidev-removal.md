@@ -11,13 +11,9 @@ leaves `build:server` + `build:web` + the smoke suite green.
 ## Decisions
 
 - **PPTX import: removed.** Deletes the feature; users start from templates +
-  the agent. Revisit only on real demand (would then be a *PPTX → HTML*
-  importer, reusing `src/pptx-to-slidev/parser.ts`'s IR with a new HTML
-  generator).
-- **Original converter (`src/slidev-to-pptx`, `src/pptx-to-slidev`, `bin/`):
-  kept, unwired.** It is the repo's founding standalone CLI, committed and
-  tested, and imposes no runtime dep once the server stops calling its `dist`
-  build. Not part of this removal; delete later as a separate call if ever.
+  the agent. Revisit only on real demand as a PPTX-to-HTML importer.
+- **Original converters: moved.** The standalone tools now live in the sibling
+  `slidev-pptx-converters` project. They remain unwired from DeckHand.
 - **`themes/commercial-profile`: archived then deleted.** Tag `pre-slidev-removal`
   before deletion so the 6.6 MB Slidev reference deck (the asset source for
   `commercial-html`) stays recoverable. `themes/basic`: deleted outright.
@@ -45,8 +41,8 @@ leaves `build:server` + `build:web` + the smoke suite green.
 ## Sequence (green at every step)
 
 1. **Drop PPTX import.** Route + `importer.ts` + import UI + `api.js` client +
-   `smoke-app.sh` import section. Converter's `pptx-to-slidev` half is now
-   unused by the server (stays as standalone CLI).
+   `smoke-app.sh` import section. The `pptx-to-slidev` tool is not used by the
+   server.
 2. **Drop legacy PPTX export branch.** `exporter.ts`: remove the `dist/slidev-to-pptx`
    path; HTML decks already use `htmlDeckExporter.ts`. Trim `smoke-exporter.sh`.
 3. **Fix publish + drop static preview routes.** Remove `slidev.build` from
@@ -66,7 +62,7 @@ leaves `build:server` + `build:web` + the smoke suite green.
 
 ## Out of scope
 
-- Deleting the standalone `slidev-to-pptx`/`pptx-to-slidev` converter.
+- Changing the standalone `slidev-to-pptx` and `pptx-to-slidev` converters.
 - In-app legacy-deck migration tooling.
 - Any change to the HTML runtime, export, or agent behavior beyond removing the
   markdown branch.

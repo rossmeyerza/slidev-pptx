@@ -42,13 +42,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       memberModel: nonEmpty(env.MEMBER_AGENT_MODEL) ?? nonEmpty(env.AGENT_MODEL) ?? 'claude-sonnet-5',
       adminModel: nonEmpty(env.ADMIN_AGENT_MODEL) ?? nonEmpty(env.AGENT_MODEL) ?? 'claude-sonnet-5',
       timeoutMs: parsePositiveInt(env.AGENT_TIMEOUT_MS, 120_000),
-      historyTurns: parseNonNegativeInt(env.AGENT_HISTORY_TURNS, 8),
+      compactionThresholdChars: parsePositiveInt(env.AGENT_COMPACTION_THRESHOLD_CHARS, 120_000),
+      sandbox: {
+        enabled: false,
+        network: false,
+        python: false,
+        javascript: false,
+      },
     },
     database: {
       url: nonEmpty(env.DATABASE_URL),
       migrationsDir: path.join(repoRoot, 'packages', 'db-schema'),
       ssl: env.DATABASE_SSL === 'true',
-      langgraphSchema: nonEmpty(env.LANGGRAPH_SCHEMA) ?? 'langgraph',
     },
     smtp: smtpConfig(env),
     auth: {

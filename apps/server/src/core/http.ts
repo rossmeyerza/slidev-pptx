@@ -26,6 +26,8 @@ interface Route {
 export class Router {
   private readonly routes: Route[] = [];
 
+  constructor(private readonly dispatch?: (req: JsonRequest, res: http.ServerResponse, handler: RouteHandler) => Promise<void>) {}
+
   /**
    * Registers a method/path handler. Path parameters use `:name` syntax.
    */
@@ -57,7 +59,8 @@ export class Router {
       jsonReq.params[key] = decodeURIComponent(match?.[index + 1] ?? '');
     });
     jsonReq.body = await readBody(req);
-    await route.handler(jsonReq, res);
+    if (this.dispatch) await this.dispatch(jsonReq, res, route.handler);
+    else await route.handler(jsonReq, res);
     return true;
   }
 }
@@ -183,7 +186,7 @@ function safeJoin(root: string, requestPath: string): string {
   return resolved;
 }
 
-function contentType(filePath: string): string {
+export function contentType(filePath: string): string {
   const extension = path.extname(filePath).toLowerCase();
   const types: Record<string, string> = {
     '.css': 'text/css; charset=utf-8',

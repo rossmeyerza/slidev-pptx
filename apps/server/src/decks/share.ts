@@ -1,3 +1,4 @@
+import { withStorageLock } from '../core/operations.js';
 import path from 'node:path';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
@@ -28,35 +29,37 @@ export class ShareService {
    * Creates a client share token for a deck.
    */
   async share(deckId: string, input: { name?: string; email?: string; permission?: 'view' | 'edit'; password?: string; enabled?: boolean; createdByUserId?: string; expiresInDays?: number }): Promise<ShareRecord> {
-    await this.decks.get(deckId);
-    const token = randomBytes(18).toString('base64url');
-    const password = clean(input.password);
-    const passwordHash = password ? await bcrypt.hash(password, 10) : undefined;
-    const record: ShareRecord = {
-      id: randomUUID(),
-      token,
-      deckId,
-      name: clean(input.name) ?? 'Client',
-      email: clean(input.email) ?? '',
-      permission: input.permission ?? 'view',
-      createdAt: new Date().toISOString(),
-      enabled: input.enabled ?? true,
-      url: `/share/${token}/#/1`,
-      hasPassword: Boolean(passwordHash),
-      expiresAt: input.expiresInDays ? new Date(Date.now() + input.expiresInDays * 86_400_000).toISOString() : undefined,
-      viewCount: 0,
-    };
+    return withStorageLock(path.join(this.config.dataDir, 'share-storage'), async () => {
+      await this.decks.get(deckId);
+      const token = randomBytes(18).toString('base64url');
+      const password = clean(input.password);
+      const passwordHash = password ? await bcrypt.hash(password, 10) : undefined;
+      const record: ShareRecord = {
+        id: randomUUID(),
+        token,
+        deckId,
+        name: clean(input.name) ?? 'Client',
+        email: clean(input.email) ?? '',
+        permission: input.permission ?? 'view',
+        createdAt: new Date().toISOString(),
+        enabled: input.enabled ?? true,
+        url: `/share/${token}/#/1`,
+        hasPassword: Boolean(passwordHash),
+        expiresAt: input.expiresInDays ? new Date(Date.now() + input.expiresInDays * 86_400_000).toISOString() : undefined,
+        viewCount: 0,
+      };
 
-    if (this.pool) await this.insertShare(record, input.createdByUserId ?? 'system', passwordHash);
-    else {
-      const shares = await this.readShares();
-      await writeJson(this.sharesPath, [{ ...record, passwordHash }, ...shares]);
-    }
-    await this.decks.updateMeta(deckId, {
-      visibility: record.enabled ? 'shared' : 'private',
-      shareToken: record.enabled ? record.token : undefined,
+      if (this.pool) await this.insertShare(record, input.createdByUserId ?? 'system', passwordHash);
+      else {
+        const shares = await this.readShares();
+        await writeJson(this.sharesPath, [{ ...record, passwordHash }, ...shares]);
+      }
+      await this.decks.updateMeta(deckId, {
+        visibility: record.enabled ? 'shared' : 'private',
+        shareToken: record.enabled ? record.token : undefined,
+      });
+      return record;
     });
-    return record;
   }
 
   /**
@@ -121,25 +124,27 @@ export class ShareService {
    * Revokes an existing share token.
    */
   async revoke(deckId: string, shareId: string): Promise<void> {
-    await this.decks.get(deckId);
-    if (this.pool) {
-      const result = await this.pool.query(
-        'update share_link set revoked_at = now() where id = $1 and deck_id = $2 and revoked_at is null',
-        [shareId, deckId],
-      );
-      if (!result.rowCount) throw Object.assign(new Error('Share not found'), { statusCode: 404 });
-    } else {
-      const shares = await this.readShares();
-      const index = shares.findIndex((share) => share.id === shareId && share.deckId === deckId && share.enabled);
-      if (index < 0) throw Object.assign(new Error('Share not found'), { statusCode: 404 });
-      shares[index] = { ...shares[index], enabled: false };
-      await writeJson(this.sharesPath, shares);
-    }
+    return withStorageLock(path.join(this.config.dataDir, 'share-storage'), async () => {
+      await this.decks.get(deckId);
+      if (this.pool) {
+        const result = await this.pool.query(
+          'update share_link set revoked_at = now() where id = $1 and deck_id = $2 and revoked_at is null',
+          [shareId, deckId],
+        );
+        if (!result.rowCount) throw Object.assign(new Error('Share not found'), { statusCode: 404 });
+      } else {
+        const shares = await this.readShares();
+        const index = shares.findIndex((share) => share.id === shareId && share.deckId === deckId && share.enabled);
+        if (index < 0) throw Object.assign(new Error('Share not found'), { statusCode: 404 });
+        shares[index] = { ...shares[index], enabled: false };
+        await writeJson(this.sharesPath, shares);
+      }
 
-    const remaining = await this.sharesForDeck(deckId);
-    if (!remaining.length) {
-      await this.decks.updateMeta(deckId, { visibility: 'private', shareToken: undefined });
-    }
+      const remaining = await this.sharesForDeck(deckId);
+      if (!remaining.length) {
+        await this.decks.updateMeta(deckId, { visibility: 'private', shareToken: undefined });
+      }
+    });
   }
 
   async shareForDeckById(deckId: string, shareId: string): Promise<ShareRecord> {
@@ -154,20 +159,22 @@ export class ShareService {
   }
 
   async recordView(token: string): Promise<ShareRecord> {
-    const share = await this.getShare(token);
-    const now = new Date().toISOString();
-    if (this.pool) {
-      const result = await this.pool.query(
-        'update share_link set view_count = view_count + 1, last_viewed_at = now() where id = $1 returning *',
-        [share.id],
-      );
-      return rowToShare(result.rows[0]);
-    }
-    const shares = await this.readShares();
-    const index = shares.findIndex((candidate) => candidate.id === share.id);
-    shares[index] = { ...shares[index], viewCount: (shares[index].viewCount ?? 0) + 1, lastViewedAt: now };
-    await writeJson(this.sharesPath, shares);
-    return sanitizeShare(shares[index]);
+    return withStorageLock(path.join(this.config.dataDir, 'share-storage'), async () => {
+      const share = await this.getShare(token);
+      const now = new Date().toISOString();
+      if (this.pool) {
+        const result = await this.pool.query(
+          'update share_link set view_count = view_count + 1, last_viewed_at = now() where id = $1 returning *',
+          [share.id],
+        );
+        return rowToShare(result.rows[0]);
+      }
+      const shares = await this.readShares();
+      const index = shares.findIndex((candidate) => candidate.id === share.id);
+      shares[index] = { ...shares[index], viewCount: (shares[index].viewCount ?? 0) + 1, lastViewedAt: now };
+      await writeJson(this.sharesPath, shares);
+      return sanitizeShare(shares[index]);
+    });
   }
 
   async visitorsForShare(token: string): Promise<ShareVisitorRecord[]> {
@@ -186,28 +193,30 @@ export class ShareService {
    * Records the actual anonymous visitor opening an edit-capable share link.
    */
   async identifyVisitor(token: string, input: { name?: string; email?: string }): Promise<ShareVisitorRecord> {
-    const share = await this.getShare(token);
-    const name = clean(input.name);
-    const email = clean(input.email);
-    if (!name) throw Object.assign(new Error('Name is required'), { statusCode: 400 });
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      throw Object.assign(new Error('Valid email is required'), { statusCode: 400 });
-    }
+    return withStorageLock(path.join(this.config.dataDir, 'share-storage'), async () => {
+      const share = await this.getShare(token);
+      const name = clean(input.name);
+      const email = clean(input.email);
+      if (!name) throw Object.assign(new Error('Name is required'), { statusCode: 400 });
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        throw Object.assign(new Error('Valid email is required'), { statusCode: 400 });
+      }
 
-    const visitor: ShareVisitorRecord = {
-      id: randomUUID(),
-      shareToken: share.token,
-      name,
-      email: email.toLowerCase(),
-      createdAt: new Date().toISOString(),
-    };
+      const visitor: ShareVisitorRecord = {
+        id: randomUUID(),
+        shareToken: share.token,
+        name,
+        email: email.toLowerCase(),
+        createdAt: new Date().toISOString(),
+      };
 
-    if (this.pool) await this.insertVisitor(share, visitor);
-    else {
-      const visitors = await this.readVisitors();
-      await writeJson(this.visitorsPath, [visitor, ...visitors]);
-    }
-    return visitor;
+      if (this.pool) await this.insertVisitor(share, visitor);
+      else {
+        const visitors = await this.readVisitors();
+        await writeJson(this.visitorsPath, [visitor, ...visitors]);
+      }
+      return visitor;
+    });
   }
 
   /**
@@ -246,25 +255,27 @@ export class ShareService {
    * Records a local publish event and marks the deck published.
    */
   async publish(deckId: string, channel = 'local'): Promise<PublishRecord> {
-    await this.decks.get(deckId);
-    const record: PublishRecord = {
-      id: randomUUID(),
-      deckId,
-      channel: channel.trim() || 'local',
-      createdAt: new Date().toISOString(),
-      url: `/runtime/${deckId}/#/1`,
-    };
-    if (!this.pool) {
-      const publishes = await readJson<PublishRecord[]>(this.publishPath, []);
-      await writeJson(this.publishPath, [record, ...publishes]);
-    }
-    await this.decks.updateMeta(deckId, {
-      status: 'published',
-      visibility: 'published',
-      publishedAt: record.createdAt,
-      publishUrl: record.url,
+    return withStorageLock(path.join(this.config.dataDir, 'share-storage'), async () => {
+      await this.decks.get(deckId);
+      const record: PublishRecord = {
+        id: randomUUID(),
+        deckId,
+        channel: channel.trim() || 'local',
+        createdAt: new Date().toISOString(),
+        url: `/runtime/${deckId}/#/1`,
+      };
+      if (!this.pool) {
+        const publishes = await readJson<PublishRecord[]>(this.publishPath, []);
+        await writeJson(this.publishPath, [record, ...publishes]);
+      }
+      await this.decks.updateMeta(deckId, {
+        status: 'published',
+        visibility: 'published',
+        publishedAt: record.createdAt,
+        publishUrl: record.url,
+      });
+      return record;
     });
-    return record;
   }
 
   private readShares(): Promise<ShareRecord[]> {

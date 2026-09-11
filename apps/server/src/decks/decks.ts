@@ -1,4 +1,7 @@
+import { withStorageLock } from '../core/operations.js';
+import { initializeDeckHistory, replaceHistoryContent, type HistoryActor } from './history.js';
 import { existsSync, promises as fs } from 'node:fs';
+import { withDeckOperation } from '../core/operations.js';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { AppConfig, DeckMeta, DeckRecord, ScaffoldRecord, UserRole } from '../core/types.js';
@@ -150,7 +153,7 @@ export class DeckStore {
   /**
    * Creates a deck folder by copying the v1 scaffold.
    */
-  async create(input: { title?: string; scaffold?: string; ownerUserId?: string }): Promise<DeckRecord> {
+  async create(input: { title?: string; scaffold?: string; ownerUserId?: string; actor?: HistoryActor; content?: ReadonlyMap<string, Buffer> }): Promise<DeckRecord> {
     const now = new Date().toISOString();
     const id = randomUUID();
     const scaffoldKey = normalizeScaffoldKey(input.scaffold) ?? this.config.scaffoldKey;
@@ -170,10 +173,12 @@ export class DeckStore {
       draftUrl: `/runtime/${id}/#/1`,
     };
 
-    await fs.cp(this.scaffoldDir(scaffoldKey), this.deckDir(id), { recursive: true, force: false });
+    await fs.cp(this.scaffoldDir(scaffoldKey), this.deckDir(id), { recursive: true, force: false, filter: (entry) => path.basename(entry) !== '.git' });
     await this.linkRuntimeDependencies(id);
     await this.stampRuntimeShell(id);
+    if (input.content) await replaceHistoryContent(this.deckDir(id), input.content);
     await this.applyDeckManifestTitle(id, title);
+    await initializeDeckHistory(this.deckDir(id), input.actor ?? { id: input.ownerUserId ?? 'system' });
     if (this.pool) await this.insertMeta(meta, input.ownerUserId ?? 'system');
     else await writeJson(this.metaFile(id), meta);
     return { meta, markdown: '' };
@@ -191,82 +196,116 @@ export class DeckStore {
    * Updates a deck title while preserving folder identity.
    */
   async update(id: string, input: { title?: string }): Promise<DeckRecord> {
-    const current = await this.get(id);
-    const title = normalizeTitle(input.title) ?? current.meta.title;
-    const meta: DeckMeta = {
-      ...current.meta,
-      title,
-      updatedAt: new Date().toISOString(),
-    };
+    return withDeckOperation(this.deckPath(id), async () => {
+      const current = await this.get(id);
+      const title = normalizeTitle(input.title) ?? current.meta.title;
+      const meta: DeckMeta = {
+        ...current.meta,
+        title,
+        updatedAt: new Date().toISOString(),
+      };
 
-    await this.writeMeta(meta);
-    if (title !== current.meta.title && await this.isHtmlDeck(id)) {
-      await this.applyDeckManifestTitle(id, title, false);
-    }
-    return { meta, markdown: '' };
+      await this.writeMeta(meta);
+      if (title !== current.meta.title && await this.isHtmlDeck(id)) {
+        await this.applyDeckManifestTitle(id, title, false);
+      }
+      return { meta, markdown: '' };
+    });
   }
 
-  async duplicate(id: string, ownerUserId: string): Promise<DeckRecord> {
-    const source = await this.get(id);
-    const now = new Date().toISOString();
-    const newId = randomUUID();
-    await fs.cp(this.deckDir(id), this.deckDir(newId), {
-      recursive: true,
-      force: false,
-      filter: (entry) => !['.snapshots', 'node_modules', 'dist', '.git'].includes(path.basename(entry)),
+  async duplicate(id: string, ownerUserId: string, actor?: HistoryActor): Promise<DeckRecord> {
+    return withDeckOperation(this.deckPath(id), async () => {
+      const source = await this.get(id);
+      const now = new Date().toISOString();
+      const newId = randomUUID();
+      await fs.cp(this.deckDir(id), this.deckDir(newId), {
+        recursive: true,
+        force: false,
+        filter: (entry) => !['.snapshots', 'node_modules', 'dist', '.git'].includes(path.basename(entry)),
+      });
+      const meta: DeckMeta = {
+        id: newId,
+        orgId: await this.configuredOrgId(),
+        title: `Copy of ${source.meta.title}`,
+        scaffoldKey: source.meta.scaffoldKey,
+        ownerUserId,
+        status: 'draft',
+        createdAt: now,
+        updatedAt: now,
+        visibility: 'private',
+        draftUrl: `/runtime/${newId}/#/1`,
+      };
+      await this.linkRuntimeDependencies(newId);
+      await this.applyDeckManifestTitle(newId, meta.title, false);
+      await initializeDeckHistory(this.deckDir(newId), actor ?? { id: ownerUserId });
+      if (this.pool) await this.insertMeta(meta, ownerUserId);
+      else await writeJson(this.metaFile(newId), meta);
+      return { meta, markdown: '' };
     });
-    const meta: DeckMeta = {
-      id: newId,
-      orgId: await this.configuredOrgId(),
-      title: `Copy of ${source.meta.title}`,
-      scaffoldKey: source.meta.scaffoldKey,
-      ownerUserId,
-      status: 'draft',
-      createdAt: now,
-      updatedAt: now,
-      visibility: 'private',
-      draftUrl: `/runtime/${newId}/#/1`,
-    };
-    await this.linkRuntimeDependencies(newId);
-    await this.applyDeckManifestTitle(newId, meta.title, false);
-    if (this.pool) await this.insertMeta(meta, ownerUserId);
-    else await writeJson(this.metaFile(newId), meta);
-    return { meta, markdown: '' };
   }
 
   async saveAsTemplate(id: string, input: { name: string; description?: string }): Promise<ScaffoldRecord> {
-    await this.get(id);
-    if (!await this.isHtmlDeck(id)) throw Object.assign(new Error('Only HTML runtime decks can be saved as templates'), { statusCode: 400 });
-    const key = slugify(input.name);
-    if (!/^[a-z0-9][a-z0-9-]*$/.test(key)) throw Object.assign(new Error('Invalid template name'), { statusCode: 400 });
-    const themeDir = path.join(this.config.repoRoot, 'themes', key);
-    const target = path.join(this.config.dataDir, 'templates', key);
-    if (existsSync(themeDir) || existsSync(target)) throw Object.assign(new Error(`Scaffold already exists: ${key}`), { statusCode: 403 });
-    await fs.mkdir(target, { recursive: false });
-    const source = this.deckDir(id);
-    for (const name of ['theme.css', 'slides', 'assets', 'public', 'index.html', 'runtime.js', 'runtime.css']) {
-      const from = path.join(source, name);
-      const stat = await fs.lstat(from).catch(() => undefined);
-      if (stat) await fs.cp(from, path.join(target, name), { recursive: stat.isDirectory(), force: false });
-    }
-    const manifest = JSON.parse(await readRequiredText(path.join(source, 'deck.json'), 'Deck manifest')) as Record<string, unknown>;
-    manifest.title = 'Untitled deck';
-    await writeText(path.join(target, 'deck.json'), `${JSON.stringify(manifest, null, 2)}\n`);
-    await writeJson(path.join(target, 'package.json'), { name: input.name.trim(), description: input.description?.trim() ?? '', private: true, version: '1.0.0' });
-    // Drop any thumbnail cached under this key by a prior template of the same
-    // name (deleted then re-created) so the new template renders its own slide 1.
-    await fs.rm(this.scaffoldThumbnailPath(key), { force: true }).catch(() => undefined);
-    return (await this.listScaffolds({ includeInactive: true, userRole: 'admin' })).find((item) => item.key === key)!;
+    return withDeckOperation(this.deckPath(id), async () => {
+      await this.get(id);
+      if (!await this.isHtmlDeck(id)) throw Object.assign(new Error('Only HTML runtime decks can be saved as templates'), { statusCode: 400 });
+      const key = slugify(input.name);
+      if (!/^[a-z0-9][a-z0-9-]*$/.test(key)) throw Object.assign(new Error('Invalid template name'), { statusCode: 400 });
+      const themeDir = path.join(this.config.repoRoot, 'themes', key);
+      const target = path.join(this.config.dataDir, 'templates', key);
+      if (existsSync(themeDir) || existsSync(target)) throw Object.assign(new Error(`Scaffold already exists: ${key}`), { statusCode: 403 });
+      await fs.mkdir(target, { recursive: false });
+      const source = this.deckDir(id);
+      for (const name of ['theme.css', 'slides', 'assets', 'public', 'index.html', 'runtime.js', 'runtime.css']) {
+        const from = path.join(source, name);
+        const stat = await fs.lstat(from).catch(() => undefined);
+        if (stat) await fs.cp(from, path.join(target, name), { recursive: stat.isDirectory(), force: false });
+      }
+      const manifest = JSON.parse(await readRequiredText(path.join(source, 'deck.json'), 'Deck manifest')) as Record<string, unknown>;
+      manifest.title = 'Untitled deck';
+      await writeText(path.join(target, 'deck.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+      await writeJson(path.join(target, 'package.json'), { name: input.name.trim(), description: input.description?.trim() ?? '', private: true, version: '1.0.0' });
+      // Drop any thumbnail cached under this key by a prior template of the same
+      // name (deleted then re-created) so the new template renders its own slide 1.
+      await fs.rm(this.scaffoldThumbnailPath(key), { force: true }).catch(() => undefined);
+      return (await this.listScaffolds({ includeInactive: true, userRole: 'admin' })).find((item) => item.key === key)!;
+    });
   }
 
-  async editableFiles(id: string): Promise<{ path: string; size: number }[]> {
+  async editableFiles(id: string): Promise<{ path: string; size: number; editable: boolean }[]> {
     await this.get(id);
     const paths = await this.editableFilePaths(id);
     const files = await Promise.all(paths.map(async (relativePath) => ({
       path: relativePath,
       size: (await fs.stat(path.join(this.deckDir(id), relativePath))).size,
+      editable: true,
     })));
     return files;
+  }
+
+  async deckFiles(id: string): Promise<{ path: string; size: number; editable: boolean }[]> {
+    const editable = await this.editableFiles(id);
+    const uploadsDir = path.join(this.deckDir(id), 'uploads');
+    const uploadEntries = await fs.readdir(uploadsDir, { withFileTypes: true }).catch(() => []);
+    const uploads = await Promise.all(uploadEntries
+      .filter((entry) => entry.isFile() && !entry.name.startsWith('.'))
+      .map(async (entry) => ({
+        path: `uploads/${entry.name}`,
+        size: (await fs.stat(path.join(uploadsDir, entry.name))).size,
+        editable: false,
+      })));
+    return [...editable, ...uploads].sort((left, right) => left.path.localeCompare(right.path));
+  }
+
+  async readDeckFile(id: string, relativePath: string): Promise<string> {
+    if ((await this.editableFilePaths(id)).includes(relativePath)) return this.readEditableFile(id, relativePath);
+    if (!/^uploads\/[^/]+$/.test(relativePath) || path.posix.basename(relativePath).startsWith('.')) {
+      throw Object.assign(new Error('File not found'), { statusCode: 404 });
+    }
+    const file = path.join(this.deckDir(id), relativePath);
+    const stat = await fs.stat(file).catch(() => undefined);
+    if (!stat?.isFile()) throw Object.assign(new Error('File not found'), { statusCode: 404 });
+    if (stat.size > 1024 * 1024) throw Object.assign(new Error('File exceeds the 1 MB preview limit'), { statusCode: 413 });
+    return fs.readFile(file, 'utf8');
   }
 
   async readEditableFile(id: string, relativePath: string): Promise<string> {
@@ -278,74 +317,80 @@ export class DeckStore {
   }
 
   async writeEditableFile(id: string, relativePath: string, content: string): Promise<void> {
-    await this.assertEditableFile(id, relativePath);
-    if (Buffer.byteLength(content) > 1024 * 1024) throw Object.assign(new Error('File exceeds the 1 MB limit'), { statusCode: 413 });
-    if (relativePath === 'deck.json') {
-      try { JSON.parse(content); } catch { throw Object.assign(new Error('Invalid deck.json JSON'), { statusCode: 400 }); }
-    }
-    await writeText(path.join(this.deckDir(id), relativePath), content);
-    await this.updateMeta(id, {});
+    return withDeckOperation(this.deckPath(id), async () => {
+      await this.assertEditableFile(id, relativePath);
+      if (Buffer.byteLength(content) > 1024 * 1024) throw Object.assign(new Error('File exceeds the 1 MB limit'), { statusCode: 413 });
+      if (relativePath === 'deck.json') {
+        try { JSON.parse(content); } catch { throw Object.assign(new Error('Invalid deck.json JSON'), { statusCode: 400 }); }
+      }
+      await writeText(path.join(this.deckDir(id), relativePath), content);
+      await this.updateMeta(id, {});
+    });
   }
 
   /**
    * Acquires the v1 single-active-editor lock for a deck.
    */
   async acquireEditLock(id: string, userId: string): Promise<DeckMeta> {
-    this.assertDeckId(id);
-    if (this.pool) {
-      const result = await this.pool.query(
-        `
-          update deck
-          set active_editor_user_id = $2,
-              updated_at = now()
-          where id = $1
-            and (active_editor_user_id is null or active_editor_user_id = $2)
-          returning *
-        `,
-        [id, userId],
-      );
-      if (result.rowCount) return rowToMeta(result.rows[0]);
-      const current = await this.readMeta(id);
-      throw Object.assign(new Error('Deck is locked by another editor'), {
-        statusCode: 409,
-        activeEditorUserId: current.activeEditorUserId,
-      });
-    }
+    return withStorageLock(this.metaFile(id), async () => {
+      this.assertDeckId(id);
+      if (this.pool) {
+        const result = await this.pool.query(
+          `
+            update deck
+            set active_editor_user_id = $2,
+                updated_at = now()
+            where id = $1
+              and (active_editor_user_id is null or active_editor_user_id = $2)
+            returning *
+          `,
+          [id, userId],
+        );
+        if (result.rowCount) return rowToMeta(result.rows[0]);
+        const current = await this.readMeta(id);
+        throw Object.assign(new Error('Deck is locked by another editor'), {
+          statusCode: 409,
+          activeEditorUserId: current.activeEditorUserId,
+        });
+      }
 
-    const current = await this.readMeta(id);
-    if (current.activeEditorUserId && current.activeEditorUserId !== userId) {
-      throw Object.assign(new Error('Deck is locked by another editor'), {
-        statusCode: 409,
-        activeEditorUserId: current.activeEditorUserId,
-      });
-    }
-    return this.updateMeta(id, { activeEditorUserId: userId });
+      const current = await this.readMeta(id);
+      if (current.activeEditorUserId && current.activeEditorUserId !== userId) {
+        throw Object.assign(new Error('Deck is locked by another editor'), {
+          statusCode: 409,
+          activeEditorUserId: current.activeEditorUserId,
+        });
+      }
+      return this.updateMeta(id, { activeEditorUserId: userId });
+    });
   }
 
   /**
    * Releases the v1 single-active-editor lock if held by the current user.
    */
   async releaseEditLock(id: string, userId: string): Promise<DeckMeta> {
-    this.assertDeckId(id);
-    if (this.pool) {
-      const result = await this.pool.query(
-        `
-          update deck
-          set active_editor_user_id = null,
-              updated_at = now()
-          where id = $1
-            and active_editor_user_id = $2
-          returning *
-        `,
-        [id, userId],
-      );
-      if (result.rowCount) return rowToMeta(result.rows[0]);
-      return this.readMeta(id);
-    }
+    return withStorageLock(this.metaFile(id), async () => {
+      this.assertDeckId(id);
+      if (this.pool) {
+        const result = await this.pool.query(
+          `
+            update deck
+            set active_editor_user_id = null,
+                updated_at = now()
+            where id = $1
+              and active_editor_user_id = $2
+            returning *
+          `,
+          [id, userId],
+        );
+        if (result.rowCount) return rowToMeta(result.rows[0]);
+        return this.readMeta(id);
+      }
 
-    const current = await this.readMeta(id);
-    if (current.activeEditorUserId !== userId) return current;
-    return this.updateMeta(id, { activeEditorUserId: undefined });
+      const current = await this.readMeta(id);
+      if (current.activeEditorUserId !== userId) return current;
+      return this.updateMeta(id, { activeEditorUserId: undefined });
+    });
   }
 
   /**
@@ -362,24 +407,26 @@ export class DeckStore {
 
   /** Copies all agent-editable deck content into a retained local snapshot. */
   async snapshotDeck(id: string): Promise<string> {
-    this.assertDeckId(id);
-    const snapshotId = `${snapshotTimestamp()}-${randomUUID().slice(0, 8)}`;
-    const snapshotDir = path.join(this.deckDir(id), '.snapshots', snapshotId);
-    await fs.mkdir(snapshotDir, { recursive: true });
-    for (const root of SNAPSHOT_ROOTS) {
-      const source = path.join(this.deckDir(id), root);
-      const target = path.join(snapshotDir, root);
-      await copySnapshotEntry(source, target);
-    }
-    const snapshotRoot = path.join(this.deckDir(id), '.snapshots');
-    const entries = await fs.readdir(snapshotRoot, { withFileTypes: true });
-    const older = entries
-      .filter((entry) => entry.isDirectory() && isSnapshotId(entry.name))
-      .map((entry) => entry.name)
-      .sort((left, right) => right.localeCompare(left))
-      .slice(10);
-    await Promise.all(older.map((entry) => fs.rm(path.join(snapshotRoot, entry), { recursive: true, force: true })));
-    return snapshotId;
+    return withDeckOperation(this.deckPath(id), async () => {
+      this.assertDeckId(id);
+      const snapshotId = `${snapshotTimestamp()}-${randomUUID().slice(0, 8)}`;
+      const snapshotDir = path.join(this.deckDir(id), '.snapshots', snapshotId);
+      await fs.mkdir(snapshotDir, { recursive: true });
+      for (const root of SNAPSHOT_ROOTS) {
+        const source = path.join(this.deckDir(id), root);
+        const target = path.join(snapshotDir, root);
+        await copySnapshotEntry(source, target);
+      }
+      const snapshotRoot = path.join(this.deckDir(id), '.snapshots');
+      const entries = await fs.readdir(snapshotRoot, { withFileTypes: true });
+      const older = entries
+        .filter((entry) => entry.isDirectory() && isSnapshotId(entry.name))
+        .map((entry) => entry.name)
+        .sort((left, right) => right.localeCompare(left))
+        .slice(10);
+      await Promise.all(older.map((entry) => fs.rm(path.join(snapshotRoot, entry), { recursive: true, force: true })));
+      return snapshotId;
+    });
   }
 
   /** Lists retained snapshots newest first. */
@@ -396,42 +443,48 @@ export class DeckStore {
 
   /** Restores the editable set exactly as captured by a retained snapshot. */
   async revertToSnapshot(id: string, snapshotId?: string): Promise<void> {
-    this.assertDeckId(id);
-    const selected = snapshotId ?? (await this.listSnapshots(id))[0]?.id;
-    if (!selected || !isSnapshotId(selected)) throw Object.assign(new Error('Snapshot not found'), { statusCode: 404 });
-    const snapshotDir = path.join(this.deckDir(id), '.snapshots', selected);
-    const exists = await fs.stat(snapshotDir).then((stat) => stat.isDirectory()).catch(() => false);
-    if (!exists) throw Object.assign(new Error('Snapshot not found'), { statusCode: 404 });
-    for (const root of SNAPSHOT_ROOTS) {
-      const target = path.join(this.deckDir(id), root);
-      await fs.rm(target, { recursive: true, force: true });
-      await copySnapshotEntry(path.join(snapshotDir, root), target);
-    }
-    await this.updateMeta(id, {});
+    return withDeckOperation(this.deckPath(id), async () => {
+      this.assertDeckId(id);
+      const selected = snapshotId ?? (await this.listSnapshots(id))[0]?.id;
+      if (!selected || !isSnapshotId(selected)) throw Object.assign(new Error('Snapshot not found'), { statusCode: 404 });
+      const snapshotDir = path.join(this.deckDir(id), '.snapshots', selected);
+      const exists = await fs.stat(snapshotDir).then((stat) => stat.isDirectory()).catch(() => false);
+      if (!exists) throw Object.assign(new Error('Snapshot not found'), { statusCode: 404 });
+      for (const root of SNAPSHOT_ROOTS) {
+        const target = path.join(this.deckDir(id), root);
+        await fs.rm(target, { recursive: true, force: true });
+        await copySnapshotEntry(path.join(snapshotDir, root), target);
+      }
+      await this.updateMeta(id, {});
+    });
   }
 
   /**
    * Deletes a deck folder recursively.
    */
   async delete(id: string): Promise<void> {
-    this.assertDeckId(id);
-    await fs.rm(this.deckDir(id), { recursive: true, force: true });
-    if (this.pool) {
-      await this.pool.query('delete from deck where id = $1', [id]);
-    }
+    return withDeckOperation(this.deckPath(id), async () => {
+      this.assertDeckId(id);
+      await fs.rm(this.deckDir(id), { recursive: true, force: true });
+      if (this.pool) {
+        await this.pool.query('delete from deck where id = $1', [id]);
+      }
+    });
   }
 
   /** Patches deck metadata. */
   async updateMeta(id: string, patch: Partial<DeckMeta>): Promise<DeckMeta> {
-    const current = await this.readMeta(id);
-    const meta = {
-      ...current,
-      ...patch,
-      id: current.id,
-      updatedAt: new Date().toISOString(),
-    };
-    await this.writeMeta(meta);
-    return meta;
+    return withStorageLock(this.metaFile(id), async () => {
+      const current = await this.readMeta(id);
+      const meta = {
+        ...current,
+        ...patch,
+        id: current.id,
+        updatedAt: new Date().toISOString(),
+      };
+      await this.writeMeta(meta);
+      return meta;
+    });
   }
 
   /**
@@ -730,6 +783,14 @@ function normalizeAgentMetadata(value: object): DeckMeta['agent'] | undefined {
   if (typeof record.memberModel === 'string' && record.memberModel.trim()) agent.memberModel = record.memberModel.trim();
   if (typeof record.adminModel === 'string' && record.adminModel.trim()) agent.adminModel = record.adminModel.trim();
   if (typeof record.timeoutMs === 'number' && Number.isInteger(record.timeoutMs) && record.timeoutMs > 0) agent.timeoutMs = record.timeoutMs;
+  if (record.sandbox && typeof record.sandbox === 'object' && !Array.isArray(record.sandbox)) {
+    const sandbox = record.sandbox as Record<string, unknown>;
+    const normalizedSandbox: NonNullable<DeckMeta['agent']>['sandbox'] = {};
+    for (const key of ['enabled', 'network', 'python', 'javascript'] as const) {
+      if (typeof sandbox[key] === 'boolean') normalizedSandbox[key] = sandbox[key];
+    }
+    if (Object.keys(normalizedSandbox).length) agent.sandbox = normalizedSandbox;
+  }
   return Object.keys(agent).length ? agent : undefined;
 }
 

@@ -11,7 +11,7 @@ import { sendError, serveStatic } from './core/http.js';
 import { createApiRouter, handleDeckHostRequest } from './api/routes.js';
 import { ensureDataDirs } from './core/storage.js';
 import { AuthService } from './auth/auth.js';
-import { createPgPool, runMigrations, setupLangGraphCheckpointer } from './db/db.js';
+import { createPgPool, runMigrations } from './db/db.js';
 import { BETTER_AUTH_BASE_PATH, createBetterAuth } from './auth/betterAuth.js';
 import { SettingsService } from './decks/settings.js';
 
@@ -28,7 +28,6 @@ async function main(): Promise<void> {
   await new SettingsService(config).apply();
   const pool = createPgPool(config);
   await runMigrations(config, pool);
-  await setupLangGraphCheckpointer(config);
   await new AuthService(config, pool).bootstrap();
 
   const staticDirExists = await fs.stat(config.staticDir).then((stat) => stat.isDirectory()).catch(() => false);

@@ -142,6 +142,7 @@ async function captureSlidePngs(deckDir: string, shellDir: string, options: Capt
           image.addEventListener('load', () => resolve(), { once: true });
           image.addEventListener('error', () => resolve(), { once: true });
         })));
+        await (window as unknown as { __deck: { ready?: () => Promise<void> } }).__deck.ready?.();
         await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
         await new Promise((resolve) => setTimeout(resolve, 150));
       });

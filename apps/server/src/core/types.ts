@@ -33,12 +33,39 @@ export interface DeckAgentSettings {
   memberModel?: string;
   adminModel?: string;
   timeoutMs?: number;
+  sandbox?: AgentSandboxSettings;
 }
+
+export interface AgentSandboxSettings {
+  enabled?: boolean;
+  network?: boolean;
+  python?: boolean;
+  javascript?: boolean;
+}
+
+export interface AgentSandboxConfig {
+  enabled: boolean;
+  network: boolean;
+  python: boolean;
+  javascript: boolean;
+}
+
+export type AgentThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export interface ChatMessage {
   role: 'user' | 'agent';
   content: string;
   createdAt: string;
+  thinking?: string;
+  tools?: ChatToolEvent[];
+}
+
+export interface ChatToolEvent {
+  id: string;
+  name: string;
+  input?: unknown;
+  output?: unknown;
+  status: 'running' | 'complete' | 'failed';
 }
 
 export interface DeckRecord {
@@ -100,6 +127,7 @@ export type ExportFormat = 'pptx' | 'pdf' | 'markdown' | 'pptx-native';
 export type ExportStatus = 'queued' | 'running' | 'succeeded' | 'failed';
 
 export interface ExportJob {
+  sourceRevision?: string;
   id: string;
   deckId: string;
   format: ExportFormat;
@@ -172,15 +200,15 @@ export interface AgentConfig {
   memberModel: string;
   adminModel: string;
   timeoutMs: number;
-  /** Prior chat messages replayed into the agent context per run (0 = off). */
-  historyTurns: number;
+  /** Approximate transcript size at which old turns are compacted. */
+  compactionThresholdChars: number;
+  sandbox: AgentSandboxConfig;
 }
 
 export interface DatabaseConfig {
   url?: string;
   migrationsDir: string;
   ssl: boolean;
-  langgraphSchema: string;
 }
 
 export type UserRole = 'admin' | 'employee';

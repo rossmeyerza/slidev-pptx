@@ -3,9 +3,19 @@
 ## Product Direction
 
 - The product: employees chat with an LLM that generates and edits **static HTML slide decks**, previewed live in the web app, collaborative internally, and shareable with clients via tokenized links.
-- Decks are folders of plain files (per-slide HTML + `deck.json` + theme CSS) served statically in a fixed 1280x720 slide runtime — the promoted `themes/custom-html` format. No per-deck dev servers, no build step.
+- Decks are folders of plain files (per-slide HTML + `deck.json` + theme CSS) served statically in a fixed 1280x720 slide runtime — the promoted `themes/custom-html` format. No per-deck dev servers or rendering-time builds. Optional managed Tailwind compilation is allowed during authoring: a pinned platform compiler generates static CSS in `theme.css`. The deck agent cannot install npm packages or load Tailwind plugins/configs. The app UI still uses Halfmoon.
 - PPTX export has two formats. (1) **Flattened** (`pptx`): pixel-perfect Playwright screenshots via pptxgenjs — the default, lossless-fidelity artifact; keep it. (2) **Native/editable** (`pptx-native`, in progress as of 2026-07-13): HTML → IR → real pptxgenjs shapes, where the IR is built from **browser-computed geometry** (Playwright walks the rendered DOM reading getBoundingClientRect + getComputedStyle), with a per-element raster fallback for anything that won't map cleanly (gradients, shadows, transforms, SVG). Native is intentionally lossy but produces editable text/shapes. This reverses the earlier "editable PPTX is a non-goal" decision (Ross, 2026-07-13). DOM-to-shapes is now an approved path via the browser-geometry approach; do NOT hand-parse HTML/CSS to build the IR — let the browser compute layout.
-- The HTML runtime is the only deck runtime. The standalone converter CLI is kept but unwired from the server; do not reintroduce it into preview, authoring, import, or export flows.
+- The HTML runtime is the only deck runtime. The standalone Slidev converters
+  are in `../slidev-pptx-converters`. Do not reintroduce them into DeckHand
+  preview, authoring, import, or export flows.
+- The trusted HTML runtime provides declarative elements for Phosphor icons,
+  Rough Notation, Mermaid diagrams, and Apache ECharts charts. Use
+  `<deck-chart>` with validated JSON for charts. It renders static SVG. Do not
+  allow deck-authored JavaScript, remote chart data, or executable callbacks.
+  Keep runtime libraries and their licence notices in the generated runtime.
+- Edit runtime sources under `runtime/src`. Run `npm run build:runtime` after a
+  runtime change. Do not edit generated `runtime/runtime.js` or
+  `runtime/runtime.css` by hand.
 - Collaboration in v1 = deck collaborators + edit locks + share links (optional password, visitor identity capture). Real-time CRDT co-editing is out of scope for v1.
 - Admins manage users, templates, model/provider settings, and deck-level project tools.
 
@@ -14,7 +24,8 @@
 - Use React for the web UI.
 - Use TypeScript on the server.
 - npm is the package manager (no pnpm).
-- All deck edits run through the deepagents runtime (path-jailed filesystem backend); the LLM edits deck files directly.
+- All deck edits run through the pi-agent-core runtime (path-jailed filesystem tools); the LLM edits deck files directly.
+- DeckHand owns per-deck Git history. Create an initial content commit for new decks. Commit successful agent changes under the requesting user's identity. Keep `.git` outside agent writes, templates, shares, and exports. See `docs/deck-history.md`.
 - Keep server source organized by domain under `apps/server/src`:
   - `agent`
   - `api`
@@ -46,7 +57,7 @@
   - `npm run smoke:security`
   - `npm run smoke:auth-bridge`
   - `npm run smoke:auth-org`
-- `npm run smoke:deepagents` is opt-in and skips unless `RUN_DEEPAGENTS_SMOKE=true`.
+- `npm run smoke:pi-agent` is opt-in and skips unless `RUN_PI_AGENT_SMOKE=true`.
 
 ## Operational Notes
 

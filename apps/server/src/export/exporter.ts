@@ -7,6 +7,8 @@ import { isNodeError, readRequiredJson, writeJson } from '../core/storage.js';
 import { silentLogger, type ServiceLogger } from '../core/logger.js';
 import { exportHtmlDeck } from './htmlDeckExporter.js';
 import { exportNativePptx } from './htmlDeckNativeExporter.js';
+import { createExportInput, removeExportInput } from './exportInput.js';
+import { withDeckOperation } from '../core/operations.js';
 
 interface QueuedExport {
   job: ExportJob;
@@ -14,6 +16,7 @@ interface QueuedExport {
   mode: string;
   htmlRuntime: boolean;
   deckDir: string;
+  shellDir: string;
 }
 
 /**
@@ -62,6 +65,7 @@ export class ExportService {
       if (!entry.endsWith('.json')) continue;
       const jobPath = path.join(jobsDir, entry);
       const job = await readRequiredJson<ExportJob>(jobPath, 'Export job');
+      await removeExportInput(this.config.dataDir, job.id);
       if (job.status !== 'queued' && job.status !== 'running') continue;
 
       const failedAt = new Date().toISOString();
@@ -89,6 +93,10 @@ export class ExportService {
   /** Starts a queued export for an HTML runtime deck. */
   async start(deckId: string, input: { format?: ExportFormat; mode?: string }): Promise<ExportJob> {
     await this.whenReady();
+    return withDeckOperation(this.decks.deckPath(deckId), () => this.captureAndStart(deckId, input));
+  }
+
+  private async captureAndStart(deckId: string, input: { format?: ExportFormat; mode?: string }): Promise<ExportJob> {
     const deck = await this.decks.get(deckId);
     const format = input.format ?? 'pptx';
     if (format !== 'pptx' && format !== 'pdf' && format !== 'markdown' && format !== 'pptx-native') {
@@ -111,10 +119,17 @@ export class ExportService {
       updatedAt: now,
       mode: normalizeMode(input.mode),
     };
-    await this.writeJob(job);
+    const captured = await createExportInput(this.config.dataDir, job.id, deckDir, path.join(this.config.repoRoot, 'runtime'));
+    job.sourceRevision = captured.sourceRevision;
+    try {
+      await this.writeJob(job);
+    } catch (error) {
+      await removeExportInput(this.config.dataDir, job.id);
+      throw error;
+    }
     this.logger.info({ jobId: job.id, deckId, format, mode: job.mode }, 'export queued');
 
-    this.enqueue({ job, markdown: deck.markdown, mode: job.mode ?? 'screenshot', htmlRuntime, deckDir });
+    this.enqueue({ job, markdown: deck.markdown, mode: job.mode ?? 'screenshot', htmlRuntime, deckDir: captured.deckDir, shellDir: captured.shellDir });
 
     return job;
   }
@@ -140,7 +155,8 @@ export class ExportService {
       this.running += 1;
       void this.run(item)
         .catch((error: unknown) => this.failJob(item.job, error))
-        .finally(() => {
+        .finally(async () => {
+          await removeExportInput(this.config.dataDir, item.job.id).catch((error) => this.logger.warn({ error: String(error), jobId: item.job.id }, 'export input cleanup failed'));
           this.running -= 1;
           this.processQueue();
         });
@@ -167,7 +183,7 @@ export class ExportService {
   }
 
   private async run(item: QueuedExport): Promise<void> {
-    const { job, markdown, mode, htmlRuntime, deckDir } = item;
+    const { job, markdown, mode, htmlRuntime, deckDir, shellDir } = item;
     this.logger.info({ jobId: job.id, deckId: job.deckId, format: job.format, mode }, 'export started');
     await this.writeJob({ ...job, status: 'running', updatedAt: new Date().toISOString() });
 
@@ -200,7 +216,7 @@ export class ExportService {
         const controller = new AbortController();
         const result = await withTimeout(exportNativePptx({
           deckDir,
-          shellDir: path.join(this.config.repoRoot, 'runtime'),
+          shellDir,
           outputPath,
           signal: controller.signal,
         }), this.config.export.timeoutMs, () => controller.abort());
@@ -232,7 +248,7 @@ export class ExportService {
       const controller = new AbortController();
       const result = await withTimeout(exportHtmlDeck({
         deckDir,
-        shellDir: path.join(this.config.repoRoot, 'runtime'),
+        shellDir,
         format: job.format as 'pptx' | 'pdf',
         outputPath,
         signal: controller.signal,

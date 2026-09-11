@@ -1,22 +1,30 @@
-# Agent Memory: Pruned Conversation Replay
+# Agent Memory: JSONL Transcript and Compaction
 
-How the deck agent remembers (and deliberately forgets) across instructions.
-Decision record + benchmark, 2026-07-11.
+How the deck agent remembers across instructions.
+
+## Visible conversation
+
+The workbench displays the full saved conversation, independently of the
+compacted model input. Compaction does not hide earlier user or agent messages.
+Structured edit replies display their summary and changed files. Intermediate
+assistant text and tool inputs/results remain available after reload. Tool calls
+use Halfmoon accordions that start collapsed. Saved thinking is also collapsible.
+
+Failed and canceled runs retain their available transcript as `failed-message`
+records, followed by a failure notice. These records are displayed but are not
+replayed as model state, because their tool edits can have been rolled back.
+Older failed runs that were never saved cannot be recovered from this change.
 
 ## The problem
 
 LLMs are stateless: "memory" is always a transcript replayed on every call.
-deepagents/LangGraph can persist that transcript via a **checkpointer** keyed
-by `thread_id`, but we only wire one when `DATABASE_URL` is set (Postgres). In
-JSON mode there is no checkpointer, so every instruction used to start a
-brand-new conversation — the agent had no idea what was asked one turn ago
-(this bit us: the no-change retry once reached the model with no memory of the
-original request).
+Deckhand uses `@earendil-works/pi-agent-core` for the agent loop. The loop is
+created for each instruction, and Deckhand supplies the effective transcript
+from that deck's JSONL session.
 
-Checkpointers also replay the thread **verbatim**. Our per-turn brief embeds
-the entire deck's file contents, so a verbatim replay drags every stale deck
-snapshot and every old tool transcript back into context — token bloat plus
-stale-file confusion.
+The session now stores the complete Pi message transcript in one JSONL file per
+deck. The agent reads current files through its workspace tools, so the
+conversation does not contain stale copies of the deck.
 
 ## The design: prune the bulky-and-stale, keep the small-and-meaningful
 
@@ -25,81 +33,83 @@ flowchart TD
     subgraph turn["One agent run (instruction N)"]
         I["User instruction N"] --> BUILD["Build state.messages"]
 
-        subgraph replay["Replayed from our chat store (small)"]
-            H1["turn 1: what was asked"]
-            H2["turn 1: what agent says it did"]
-            H3["... last ~8 turns ..."]
+        subgraph replay["Replayed from the deck JSONL session"]
+            H1["user messages"]
+            H2["assistant messages"]
+            H3["tool calls + results"]
         end
 
-        subgraph brief["Fresh brief (built from disk, every turn)"]
-            F1["deck.json + theme.css"]
-            F2["all current slides/*.html"]
+        subgraph brief["Current workspace"]
+            F1["read_file / grep"]
+            F2["current deck files"]
             F3["instruction N"]
         end
 
         replay --> BUILD
         brief --> BUILD
 
-        BUILD --> AGENT["deepagents loop"]
+        BUILD --> AGENT["pi-agent-core loop"]
         AGENT <-->|"read_file / write_file / edit_file"| DISK[("deck folder =
         the real state")]
         AGENT --> OUT["summary + changed files"]
-        OUT --> CHAT[("chat store
-        chat.json / Postgres")]
+        OUT --> CHAT[("one JSONL file
+        per deck")]
         CHAT -.->|"becomes the replay
         for instruction N+1"| replay
     end
 
-    subgraph dropped["Deliberately NOT replayed (pruned)"]
-        X1["old tool call/result transcripts"]
-        X2["stale file snapshots from old briefs"]
+    subgraph dropped["Replaced by compaction when needed"]
+        X1["older transcript prefix"]
+        X2["compaction summary"]
     end
     dropped -.-x BUILD
 ```
 
 Key properties:
 
-- The deck folder is the real state; files always arrive fresh from disk, once.
-- The replay carries only the conversational layer (instruction → summary per
-  turn), so references like "do the same to the closing slide" resolve.
-- The chat store is already JSON in dev and Postgres in prod — no new
-  infrastructure, identical behavior in both modes.
+- The deck folder is the real state; the agent reads files when needed.
+- The JSONL session preserves the complete conversational layer and tool
+  history, so references like "do the same to the closing slide" resolve.
+- Compaction replaces only the old effective prefix. The JSONL file remains
+  append-only.
 
 ## Why not "just enable a checkpointer"
 
 ```mermaid
 flowchart LR
-    subgraph fw["LangGraph checkpointer (verbatim transcript replay)"]
-        M["MemorySaver — in-process,
-        lost on restart"]
-        S["SqliteSaver — file on disk,
-        official package"]
-        P["PostgresSaver — what our
-        db.ts wires today"]
-        C["Custom class — implement
-        BaseCheckpointSaver, store
-        as JSON/JSONL if you like"]
+    subgraph fw["Pi agent state (per run)"]
+        M["Agent transcript —
+        in memory"]
+        P["Deckhand JSONL session —
+        one file per deck"]
+        C["Fresh deck files —
+        read from disk"]
     end
-    fw ---|"all replay the raw thread:
-    every old file dump + tool result
-    ⇒ token bloat + stale-file confusion"| WARN["⚠"]
+    fw ---|"replay the effective transcript
+    and read current files"| WARN["✓"]
 
-    OURS["Our chat-store replay
-    (pruned, rebuilt each turn)"] ---|"already JSON in dev,
-    Postgres in prod — no new
-    infrastructure"| OK["✓"]
+    OURS["Our JSONL session replay
+    (full transcript + compaction)"] ---|"one file per deck"| OK["✓"]
 ```
 
-A JSON/JSONL checkpointer is perfectly writable (`BaseCheckpointSaver` is a
-small interface) — Postgres is not required by deepagents. It's the *verbatim*
-part that's wrong for us, not the storage medium.
+The JSONL session remains the durable record. Pi agent-core owns the in-memory
+transcript and tool loop. XState owns the server-side run lifecycle. Deckhand
+owns persistence, compaction, and the workspace tools.
+
+The run machine exposes these states: `preparing`, `compacting`, `running`,
+`retrying`, `responding`, `applying`, `succeeded`, `canceled`, and `failure`.
+The agent can complete a run in `responding` without changing files. The existing
+`agent_run` record keeps its stable `running`, `done`, `canceled`, and `error`
+values for database and API compatibility. SSE status events also include the
+current XState state.
 
 ## Configuration
 
-`AGENT_HISTORY_TURNS` (default 8): number of prior chat messages replayed into
-the agent's context per run. `0` disables replay (the pre-2026-07-11
-single-shot behavior). Each replayed message is trimmed and stripped of
-Model/Run metadata lines.
+`AGENT_COMPACTION_THRESHOLD_CHARS` (default 120000) controls when older turns
+are summarized. Each deck has one append-only JSONL transcript under
+`DECKHAND_DATA_DIR/deck-sessions`. Pi messages, tool calls, and tool results
+are replayed until a compaction marker replaces the older prefix with a
+summary. The current deck files remain authoritative.
 
 ## Cost note: provider caching through WPP
 
@@ -168,7 +178,8 @@ the position-based check matched it.
   ledger cost with one instruction-following miss and ~1.6x wall time; luna
   flailed (reasoning-heavy, slow, failed the core edit) — not fit for deck
   editing.
-- **Decision for now:** memory stays on (default `AGENT_HISTORY_TURNS=8`);
+- **Decision for now:** full transcript replay stays on, with compaction at
+  `AGENT_COMPACTION_THRESHOLD_CHARS=120000`;
   default model stays claude-sonnet-5. gpt-5.6-terra's ~2.4x chargeback
   advantage is real as measured (caching adds nothing to anyone's bill via
   WPP), so it remains the cost candidate pending a multi-run quality re-test;

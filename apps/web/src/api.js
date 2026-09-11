@@ -3,7 +3,8 @@ import { betterAuthSignOut, getBetterAuthSession, requestBetterAuthMagicLink } f
 
 /**
  * @typedef {{ id:string, email:string, name:string, role:'admin'|'employee', status:string }} User
- * @typedef {{ baseUrl?:string, memberModel?:string, adminModel?:string, timeoutMs?:number, overrides?:Record<string, boolean> }} DeckAgentSettings
+ * @typedef {{ enabled?:boolean, network?:boolean, python?:boolean, javascript?:boolean }} AgentSandboxSettings
+ * @typedef {{ baseUrl?:string, memberModel?:string, adminModel?:string, timeoutMs?:number, sandbox?:AgentSandboxSettings, overrides?:Record<string, boolean|Record<string, boolean>> }} DeckAgentSettings
  * @typedef {{ id:string, title:string, owner:string, status:string, scaffoldKey?:string, activeEditorUserId?:string, updatedAt?:string, previewUrl?:string, publishedUrl?:string, shares?:ShareLink[], messages?:ChatMessage[], snapshots?:{id:string,createdAt:string}[], agent?:DeckAgentSettings, pptx?:{ id:string, format?:'pptx'|'pdf'|'markdown'|'pptx-native', status:string, downloadUrl?:string, error?:string, updatedAt?:string, verification?:{ slideCount:number, imageCount?:number, textRuns?:number, images?:number, rects?:number } } }} Deck
  * @typedef {{ id:string, deckId:string, userId:string, role:'editor'|'viewer', createdAt:string, user?:User }} Collaborator
  * @typedef {{ key:string, name:string, description:string, thumbnailUrl?:string, isDefault:boolean, isActive?:boolean, minRole?:'admin'|'employee' }} Scaffold
@@ -24,6 +25,10 @@ export const queryKeys = {
   agentModels: (baseUrl) => ['admin', 'agent-models', baseUrl],
   share: (token) => ['share', token],
 };
+
+export const getDeckHistory = (id, offset = 0) => api(`/api/decks/${encodeURIComponent(id)}/history?offset=${offset}`);
+export const restoreDeckVersion = async (id, sha, revision) => normalizeDeck(await api(`/api/decks/${encodeURIComponent(id)}/history/${sha}/restore`, { method: 'POST', body: JSON.stringify({ revision }) }));
+export const copyDeckVersion = async (id, sha, title) => normalizeDeck(await api(`/api/decks/${encodeURIComponent(id)}/history/${sha}/copy`, { method: 'POST', body: JSON.stringify({ title }) }));
 
 let authProviderPromise = null;
 
@@ -124,12 +129,12 @@ export async function sendInstruction(deckId, instruction, targetSlide) {
   return normalizeDeck(payload.deck ?? payload.data ?? payload);
 }
 
-export async function sendInstructionStream(deckId, instruction, onEvent = () => {}, targetSlide) {
+export async function sendInstructionStream(deckId, instruction, onEvent = () => {}, targetSlide, thinkingLevel = 'low') {
   const response = await fetch(`/api/decks/${encodeURIComponent(deckId)}/messages`, {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ instruction, ...(targetSlide ? { targetSlide } : {}) }),
+    body: JSON.stringify({ instruction, ...(targetSlide ? { targetSlide } : {}), thinkingLevel }),
   });
   if (!response.ok || !response.body) {
     const text = await response.text().catch(() => '');
@@ -299,9 +304,9 @@ export async function revertDeck(deckId, snapshotId) {
   return normalizeDeck(payload.deck ?? payload.data ?? payload);
 }
 
-export async function uploadDeckAsset(deckId, file) {
+export async function uploadDeckFile(deckId, file) {
   const contentBase64 = await fileToBase64(file);
-  return api(`/api/decks/${encodeURIComponent(deckId)}/assets`, {
+  return api(`/api/decks/${encodeURIComponent(deckId)}/uploads`, {
     method: 'POST',
     body: JSON.stringify({ filename: file.name, contentBase64 }),
   });

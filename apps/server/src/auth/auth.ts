@@ -1,3 +1,4 @@
+import { withStorageLock } from '../core/operations.js';
 import crypto, { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import type { JsonRequest } from '../core/http.js';
@@ -35,20 +36,22 @@ export class AuthService {
   }
 
   async bootstrap(): Promise<void> {
-    const users = await this.readUsers();
-    if (users.length || !this.config.auth.bootstrapAdminEmail) return;
+    return withStorageLock(path.join(this.config.dataDir, 'auth'), async () => {
+      const users = await this.readUsers();
+      if (users.length || !this.config.auth.bootstrapAdminEmail) return;
 
-    const now = new Date().toISOString();
-    const admin: UserRecord = {
-      id: randomUUID(),
-      email: normalizeEmail(this.config.auth.bootstrapAdminEmail),
-      name: this.config.auth.bootstrapAdminName,
-      role: 'admin',
-      status: 'active',
-      createdAt: now,
-      updatedAt: now,
-    };
-    await this.writeUsers([admin]);
+      const now = new Date().toISOString();
+      const admin: UserRecord = {
+        id: randomUUID(),
+        email: normalizeEmail(this.config.auth.bootstrapAdminEmail),
+        name: this.config.auth.bootstrapAdminName,
+        role: 'admin',
+        status: 'active',
+        createdAt: now,
+        updatedAt: now,
+      };
+      await this.writeUsers([admin]);
+    });
   }
 
   async currentUser(req: JsonRequest): Promise<AuthContext | null> {
@@ -108,107 +111,115 @@ export class AuthService {
   }
 
   async requestLogin(input: { email: string }): Promise<{ sent: boolean; loginUrl?: string; devMessage?: unknown; deliveryError?: string }> {
-    const email = normalizeEmail(input.email);
-    const users = await this.readUsers();
-    const user = users.find((candidate) => candidate.email === email && candidate.status !== 'disabled');
-    if (!user) throw Object.assign(new Error('No active user exists for that email'), { statusCode: 404 });
+    return withStorageLock(path.join(this.config.dataDir, 'auth'), async () => {
+      const email = normalizeEmail(input.email);
+      const users = await this.readUsers();
+      const user = users.find((candidate) => candidate.email === email && candidate.status !== 'disabled');
+      if (!user) throw Object.assign(new Error('No active user exists for that email'), { statusCode: 404 });
 
-    const { rawToken, record } = this.createToken({ email, purpose: 'login' });
-    await this.saveToken(record);
-    const loginUrl = this.urlForToken(rawToken);
-    const result = await this.mailer.send(loginEmail(email, loginUrl));
-    return {
-      sent: result.sent,
-      loginUrl: !result.sent && this.config.auth.devLink ? loginUrl : undefined,
-      devMessage: this.config.auth.devLink ? result.devMessage : undefined,
-      deliveryError: result.deliveryError,
-    };
+      const { rawToken, record } = this.createToken({ email, purpose: 'login' });
+      await this.saveToken(record);
+      const loginUrl = this.urlForToken(rawToken);
+      const result = await this.mailer.send(loginEmail(email, loginUrl));
+      return {
+        sent: result.sent,
+        loginUrl: !result.sent && this.config.auth.devLink ? loginUrl : undefined,
+        devMessage: this.config.auth.devLink ? result.devMessage : undefined,
+        deliveryError: result.deliveryError,
+      };
+    });
   }
 
   async inviteUser(input: { email: string; name?: string; role: UserRole; createdByUserId: string }) {
-    const email = normalizeEmail(input.email);
-    const users = await this.readUsers();
-    const now = new Date().toISOString();
-    let user = users.find((candidate) => candidate.email === email);
+    return withStorageLock(path.join(this.config.dataDir, 'auth'), async () => {
+      const email = normalizeEmail(input.email);
+      const users = await this.readUsers();
+      const now = new Date().toISOString();
+      let user = users.find((candidate) => candidate.email === email);
 
-    if (user) {
-      user = { ...user, name: input.name?.trim() || user.name, role: input.role, status: user.status === 'disabled' ? 'invited' : user.status, updatedAt: now };
-      await this.writeUsers(users.map((candidate) => candidate.id === user?.id ? user : candidate));
-    } else {
-      user = {
-        id: randomUUID(),
+      if (user) {
+        user = { ...user, name: input.name?.trim() || user.name, role: input.role, status: user.status === 'disabled' ? 'invited' : user.status, updatedAt: now };
+        await this.writeUsers(users.map((candidate) => candidate.id === user?.id ? user : candidate));
+      } else {
+        user = {
+          id: randomUUID(),
+          email,
+          name: input.name?.trim() || email,
+          role: input.role,
+          status: 'invited',
+          createdAt: now,
+          updatedAt: now,
+        };
+        await this.writeUsers([user, ...users]);
+      }
+
+      const { rawToken, record } = this.createToken({
         email,
-        name: input.name?.trim() || email,
+        purpose: 'invite',
         role: input.role,
-        status: 'invited',
-        createdAt: now,
-        updatedAt: now,
-      };
-      await this.writeUsers([user, ...users]);
-    }
-
-    const { rawToken, record } = this.createToken({
-      email,
-      purpose: 'invite',
-      role: input.role,
-      name: user.name,
-      createdByUserId: input.createdByUserId,
+        name: user.name,
+        createdByUserId: input.createdByUserId,
+      });
+      await this.saveToken(record);
+      const inviteUrl = this.urlForToken(rawToken);
+      const result = await this.mailer.send(inviteEmail(email, inviteUrl, input.role));
+      return { user, sent: result.sent, inviteUrl: result.sent ? undefined : inviteUrl, devMessage: result.devMessage, deliveryError: result.deliveryError };
     });
-    await this.saveToken(record);
-    const inviteUrl = this.urlForToken(rawToken);
-    const result = await this.mailer.send(inviteEmail(email, inviteUrl, input.role));
-    return { user, sent: result.sent, inviteUrl: result.sent ? undefined : inviteUrl, devMessage: result.devMessage, deliveryError: result.deliveryError };
   }
 
   async consumeToken(rawToken: string): Promise<{ sessionToken: string; session: SessionRecord; user: UserRecord }> {
-    const token = await this.consumeStoredToken(rawToken);
+    return withStorageLock(path.join(this.config.dataDir, 'auth'), async () => {
+      const token = await this.consumeStoredToken(rawToken);
 
-    const users = await this.readUsers();
-    const now = new Date().toISOString();
-    let user = users.find((candidate) => candidate.email === normalizeEmail(token.email));
-    if (!user && token.purpose === 'invite') {
-      user = {
+      const users = await this.readUsers();
+      const now = new Date().toISOString();
+      let user = users.find((candidate) => candidate.email === normalizeEmail(token.email));
+      if (!user && token.purpose === 'invite') {
+        user = {
+          id: randomUUID(),
+          email: normalizeEmail(token.email),
+          name: token.name || token.email,
+          role: token.role ?? 'employee',
+          status: 'active',
+          createdAt: now,
+          updatedAt: now,
+        };
+        users.unshift(user);
+      }
+      if (!user || user.status === 'disabled') throw Object.assign(new Error('User is disabled'), { statusCode: 403 });
+
+      user = { ...user, status: 'active', lastLoginAt: now, updatedAt: now };
+      await this.writeUsers(users.map((candidate) => candidate.id === user?.id ? user : candidate));
+
+      const sessionToken = randomToken();
+      const session: SessionRecord = {
         id: randomUUID(),
-        email: normalizeEmail(token.email),
-        name: token.name || token.email,
-        role: token.role ?? 'employee',
-        status: 'active',
+        tokenHash: hashToken(sessionToken),
+        userId: user.id,
         createdAt: now,
-        updatedAt: now,
+        expiresAt: expiresInMinutes(this.config.auth.sessionDays * 24 * 60),
       };
-      users.unshift(user);
-    }
-    if (!user || user.status === 'disabled') throw Object.assign(new Error('User is disabled'), { statusCode: 403 });
-
-    user = { ...user, status: 'active', lastLoginAt: now, updatedAt: now };
-    await this.writeUsers(users.map((candidate) => candidate.id === user?.id ? user : candidate));
-
-    const sessionToken = randomToken();
-    const session: SessionRecord = {
-      id: randomUUID(),
-      tokenHash: hashToken(sessionToken),
-      userId: user.id,
-      createdAt: now,
-      expiresAt: expiresInMinutes(this.config.auth.sessionDays * 24 * 60),
-    };
-    await this.saveSession(session, sessionToken);
-    return { sessionToken, session, user };
+      await this.saveSession(session, sessionToken);
+      return { sessionToken, session, user };
+    });
   }
 
   async logout(req: JsonRequest): Promise<void> {
-    const cookieHeader = req.headers.cookie ?? '';
-    const token = readCookie(cookieHeader, 'deckhand_session');
-    const betterAuthToken = this.pool ? await this.readBetterAuthSessionToken(cookieHeader) : undefined;
-    if (this.pool) {
-      await this.pool.query(
-        'delete from "session" where "token" = any($1::text[])',
-        [[token ? hashToken(token) : '', betterAuthToken ?? ''].filter(Boolean)],
-      );
-      return;
-    }
-    if (!token) return;
-    const sessions = await this.readSessions();
-    await writeJson(this.files.sessions, sessions.filter((candidate) => !compareHash(candidate.tokenHash, token)));
+    return withStorageLock(path.join(this.config.dataDir, 'auth'), async () => {
+      const cookieHeader = req.headers.cookie ?? '';
+      const token = readCookie(cookieHeader, 'deckhand_session');
+      const betterAuthToken = this.pool ? await this.readBetterAuthSessionToken(cookieHeader) : undefined;
+      if (this.pool) {
+        await this.pool.query(
+          'delete from "session" where "token" = any($1::text[])',
+          [[token ? hashToken(token) : '', betterAuthToken ?? ''].filter(Boolean)],
+        );
+        return;
+      }
+      if (!token) return;
+      const sessions = await this.readSessions();
+      await writeJson(this.files.sessions, sessions.filter((candidate) => !compareHash(candidate.tokenHash, token)));
+    });
   }
 
   async listUsers(): Promise<UserRecord[]> {
@@ -223,27 +234,29 @@ export class AuthService {
     userId: string,
     input: { name?: string; role?: UserRole; status?: UserRecord['status'] },
   ): Promise<UserRecord> {
-    const users = await this.readUsers();
-    const existing = users.find((candidate) => candidate.id === userId);
-    if (!existing) throw Object.assign(new Error('User not found'), { statusCode: 404 });
+    return withStorageLock(path.join(this.config.dataDir, 'auth'), async () => {
+      const users = await this.readUsers();
+      const existing = users.find((candidate) => candidate.id === userId);
+      if (!existing) throw Object.assign(new Error('User not found'), { statusCode: 404 });
 
-    const now = new Date().toISOString();
-    const updated: UserRecord = {
-      ...existing,
-      name: input.name?.trim() || existing.name,
-      role: input.role ?? existing.role,
-      status: input.status ?? existing.status,
-      updatedAt: now,
-    };
-    const nextUsers = users.map((candidate) => candidate.id === userId ? updated : candidate);
-    const activeAdmins = nextUsers.filter((candidate) => candidate.role === 'admin' && candidate.status !== 'disabled');
-    if (!activeAdmins.length) {
-      throw Object.assign(new Error('At least one active admin is required'), { statusCode: 400 });
-    }
+      const now = new Date().toISOString();
+      const updated: UserRecord = {
+        ...existing,
+        name: input.name?.trim() || existing.name,
+        role: input.role ?? existing.role,
+        status: input.status ?? existing.status,
+        updatedAt: now,
+      };
+      const nextUsers = users.map((candidate) => candidate.id === userId ? updated : candidate);
+      const activeAdmins = nextUsers.filter((candidate) => candidate.role === 'admin' && candidate.status !== 'disabled');
+      if (!activeAdmins.length) {
+        throw Object.assign(new Error('At least one active admin is required'), { statusCode: 400 });
+      }
 
-    await this.writeUsers(nextUsers);
-    if (updated.status === 'disabled') await this.deleteSessionsForUser(updated.id);
-    return updated;
+      await this.writeUsers(nextUsers);
+      if (updated.status === 'disabled') await this.deleteSessionsForUser(updated.id);
+      return updated;
+    });
   }
 
   async sessionCookie(sessionToken: string, session: SessionRecord): Promise<string[]> {

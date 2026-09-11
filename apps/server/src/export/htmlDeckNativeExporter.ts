@@ -138,6 +138,7 @@ export async function exportNativePptx(options: ExportNativePptxOptions): Promis
           image.addEventListener('load', () => resolve(), { once: true });
           image.addEventListener('error', () => resolve(), { once: true });
         })));
+        await (window as unknown as { __deck: { ready?: () => Promise<void> } }).__deck.ready?.();
         await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
         await new Promise((resolve) => setTimeout(resolve, 150));
       });
@@ -161,6 +162,8 @@ export async function exportNativePptx(options: ExportNativePptxOptions): Promis
           && parseFloat(style.opacity) > 0.01;
 
         stage.querySelectorAll('*').forEach((element) => {
+          // SVG is one raster fallback. Do not duplicate its labels as native text.
+          if (element.parentElement?.closest('svg')) return;
           const style = getComputedStyle(element);
           if (!visible(style) || element.classList.contains('click-hidden')) return;
           const rect = element.getBoundingClientRect();

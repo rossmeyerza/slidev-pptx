@@ -1,5 +1,24 @@
 # Smoke Tests
 
+## Review regression tests
+
+Run `npm run test:review`. The suite uses temporary data and a local test model
+provider. It does not call an external model or send email.
+
+It checks concurrent JSON updates, one-time token consumption, edit locks,
+overlapping saves and restores, run cancellation ownership, final run states,
+and agent failures. The real Pi loop checks that failed and canceled runs do
+not save files, that conflicting edits are rejected, and that successful edits
+are saved. Export checks verify fixed queue inputs and recovery cleanup.
+HTTP checks preserve the accepted share response fields and check client locks.
+
+The API and model tests require permission to listen on localhost.
+
+Run `npm run test:export-snapshot` to check the complete export queue with
+Playwright. It changes the live manifest after input capture, then verifies
+that flattened PPTX, PDF, and native PPTX still succeed. It also checks that
+temporary input copies are removed. This test needs a local Chromium install.
+
 ## App Shell
 
 Run the product app smoke test:
@@ -21,7 +40,7 @@ the deck and preview APIs are auth-gated.
 The admin-tools section checks component creation under `theme/components`,
 layout creation under `theme/layouts`, dependency updates in `package.json`
 without running install, invalid package-name rejection, runtime refresh,
-per-deck deepagents model provider overrides, and the employee 403 boundary for
+per-deck Pi agent model provider overrides, and the employee 403 boundary for
 the same admin-only endpoints. The lock section verifies member instruction
 guards reject filesystem and package-management requests before model execution.
 
@@ -58,9 +77,8 @@ logout.
 
 ## Security smoke
 
-`npm run smoke:security` checks role-scoped agent guards, deepagents filesystem
-permissions for member/admin roles, and fake deepagents v3 stream projection
-mapping into token/tool/file SSE events.
+`npm run smoke:security` checks role-scoped agent guards, the Pi workspace tool
+jail, and the XState agent-run lifecycle for protected and editable paths.
 
 ## Auth organization smoke
 
@@ -71,8 +89,8 @@ that compatibility bootstrap/invite writes the configured better-auth
 the configured app org name/slug when resolving the Postgres `org_id` used by
 deck records.
 
-## Deepagents runtime smoke
+## Pi agent runtime smoke
 
-`npm run smoke:deepagents` is opt-in and exits successfully without doing work
-unless `RUN_DEEPAGENTS_SMOKE=true` is set. Use it against a real
-OpenAI-compatible model provider at `AGENT_BASE_URL` to exercise deepagents.
+`npm run smoke:pi-agent` is opt-in and exits successfully without doing work
+unless `RUN_PI_AGENT_SMOKE=true` is set. Use it against a real OpenAI-compatible
+model provider at `AGENT_BASE_URL` to exercise pi-agent-core.

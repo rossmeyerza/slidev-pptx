@@ -1,7 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import pg from 'pg';
-import { PostgresSaver } from '@langchain/langgraph-checkpoint-postgres';
 import type { AppConfig } from '../core/types.js';
 
 const { Pool } = pg;
@@ -49,29 +48,4 @@ export async function runMigrations(config: AppConfig, pool: PgPool | null): Pro
       throw error;
     }
   }
-}
-
-/**
- * Sets up LangGraph checkpoint tables in a separate Postgres schema.
- */
-export async function setupLangGraphCheckpointer(config: AppConfig): Promise<boolean> {
-  if (!config.database.url) return false;
-  const checkpointer = createLangGraphCheckpointer(config);
-  if (!checkpointer) return false;
-  try {
-    await checkpointer.setup();
-    return true;
-  } finally {
-    await checkpointer.end();
-  }
-}
-
-/**
- * Creates a LangGraph Postgres checkpointer when DATABASE_URL is configured.
- */
-export function createLangGraphCheckpointer(config: AppConfig): PostgresSaver | null {
-  if (!config.database.url) return null;
-  return PostgresSaver.fromConnString(config.database.url, {
-    schema: config.database.langgraphSchema,
-  });
 }

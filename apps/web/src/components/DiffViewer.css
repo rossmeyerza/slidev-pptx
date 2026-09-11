@@ -1,0 +1,7 @@
+/* Approved single-gutter adjustment. Keep old numbers for deletions and new
+   numbers for additions/context. Split view retains both file gutters. */
+.deck-diff.diff-unified > colgroup > col:first-child,
+.deck-diff.diff-unified .diff-line > .diff-gutter:first-child:not(.diff-gutter-delete),
+.deck-diff.diff-unified .diff-line > .diff-gutter-delete:nth-child(2) {
+  display: none;
+}

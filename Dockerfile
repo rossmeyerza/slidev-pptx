@@ -14,6 +14,10 @@ RUN npm run build:server && npm run build:web
 
 FROM mcr.microsoft.com/playwright:v1.59.1-noble
 
+# Deck content history is recorded by the platform, not by the agent shell.
+RUN apt-get update && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 ENV NODE_ENV=production \

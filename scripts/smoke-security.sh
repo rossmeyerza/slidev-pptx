@@ -19,7 +19,8 @@ log "checking role scoped agent guards"
 node --input-type=module - "$ROOT_DIR" <<'NODE'
 const root = process.argv[2];
 const { assertAgentInstructionAllowed } = await import(`file://${root}/apps/server/dist/agent/agent.js`);
-const { observeDeepAgentRunEvents, permissionsForRole } = await import(`file://${root}/apps/server/dist/agent/deepAgentRuntime.js`);
+const { createWorkspaceTools } = await import(`file://${root}/apps/server/dist/agent/piAgentRuntime.js`);
+const { createAgentRunActor, agentRunState, transitionAgentRun } = await import(`file://${root}/apps/server/dist/agent/agentRunMachine.js`);
 
 const employee = {
   id: 'employee',
@@ -48,40 +49,38 @@ expectBlocked('package edit', 'Update package.json and add a dependency.');
 expectBlocked('host read', 'Read /etc/passwd before changing the deck.');
 assertAgentInstructionAllowed(admin, 'Edit theme/layouts/default.vue and update package.json.');
 
-const memberPerms = permissionsForRole('member');
-const adminPerms = permissionsForRole('admin');
-const memberText = JSON.stringify(memberPerms);
-const adminText = JSON.stringify(adminPerms);
-for (const allowed of ['/deck.json', '/theme.css', '/slides/**', '/assets/**', '/public/**']) {
-  if (!memberText.includes(allowed)) throw new Error(`workspace permissions missing ${allowed}`);
+const tools = createWorkspaceTools('/tmp/deckhand-security-smoke');
+for (const name of ['read_file', 'write_file', 'edit_file', 'ls', 'glob', 'grep']) {
+  if (!tools.some((tool) => tool.name === name)) throw new Error(`Pi workspace tool missing ${name}`);
 }
-for (const denied of ['/index.html', '/runtime.js', '/runtime.css', '/package.json', '/meta.json', '/node_modules/**', '/dist/**']) {
-  if (!memberText.includes(denied)) throw new Error(`workspace deny permissions missing ${denied}`);
+const write = tools.find((tool) => tool.name === 'write_file');
+try {
+  await write.execute('tool-1', { path: '/runtime.js', content: 'blocked' });
+  throw new Error('runtime.js write was not blocked');
+} catch (error) {
+  if (!String(error?.message ?? error).includes('Writes are not allowed')) throw error;
 }
-if (adminText !== memberText) throw new Error('workspace admin and member permissions should be identical');
 
-async function* one(value) {
-  yield value;
-}
-const events = [];
-await Promise.all(observeDeepAgentRunEvents({
-  output: Promise.resolve({}),
-  messages: one({ text: one('hello') }),
-  toolCalls: one({
-    name: 'write_file',
-    id: 'tool-1',
-    input: Promise.resolve({ path: '/slides/01-cover.html' }),
-    output: Promise.resolve({ ok: true }),
-    status: Promise.resolve('done'),
-  }),
-  values: one({ files: { '/slides/01-cover.html': 'updated' } }),
-}, (event, data) => events.push({ event, data })));
+const lifecycle = createAgentRunActor();
+lifecycle.start();
+for (const event of [
+  { type: 'START' },
+  { type: 'COMPACTION_STARTED' },
+  { type: 'RUN_STARTED' },
+  { type: 'RETRY_STARTED' },
+  { type: 'RUN_STARTED' },
+  { type: 'APPLY_STARTED' },
+  { type: 'SUCCEEDED' },
+]) transitionAgentRun(lifecycle, event);
+if (agentRunState(lifecycle) !== 'succeeded') throw new Error(`Unexpected agent lifecycle state: ${agentRunState(lifecycle)}`);
+lifecycle.stop();
 
-for (const eventName of ['token', 'tool_call', 'tool_result', 'file_activity']) {
-  if (!events.some((event) => event.event === eventName)) {
-    throw new Error(`deepagents stream mapping did not emit ${eventName}`);
-  }
-}
+const conversation = createAgentRunActor();
+conversation.start();
+for (const event of [{ type: 'START' }, { type: 'RUN_STARTED' }, { type: 'RESPONSE_STARTED' }]) transitionAgentRun(conversation, event);
+if (agentRunState(conversation) !== 'responding') throw new Error(`Unexpected conversation state: ${agentRunState(conversation)}`);
+transitionAgentRun(conversation, { type: 'SUCCEEDED' });
+conversation.stop();
 NODE
 
 log "security smoke passed"

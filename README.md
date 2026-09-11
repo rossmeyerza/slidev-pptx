@@ -1,24 +1,25 @@
-# slidev-pptx
+# DeckHand
 
-Convert between Slidev decks and PowerPoint PPTX files.
+See [Agent capabilities](docs/agent-capabilities.md) for tools, built-in slide
+elements, styling, sandbox options, conversation history, and workflow limits.
 
-This package provides two CLIs:
-
-- `slidev-to-pptx`: render a Slidev deck to a PowerPoint file
-- `pptx-to-slidev`: extract a PowerPoint file to a Slidev project
-
-The Slidev-to-PPTX default conversion mode is optimized for visual fidelity: each Slidev page is rendered in Chromium and embedded as one full-bleed image on the matching PPTX slide. This preserves the final static layout, including custom Vue components, SVGs, CSS, local fonts, and images. Slide transitions are intentionally not reproduced.
+DeckHand is an LLM-authored static HTML deck platform. Employees create and
+edit decks through chat, preview changes in the web app, collaborate with other
+employees, and share decks with clients.
 
 ## Install
+
+Install Git 2.28 or later on the server. DeckHand uses it for local deck history.
+The Docker image includes Git. No remote repository or Git account is required.
 
 ```sh
 npm install
 npm run build
 ```
 
-## Deckhand platform
+## Project structure
 
-This repo also includes the Deckhand HTML deck platform:
+This repository includes:
 
 - static UI in `apps/web`
 - Node HTTP server in `apps/server`, with domain code under
@@ -26,6 +27,10 @@ This repo also includes the Deckhand HTML deck platform:
 - static HTML deck runtime in `runtime/`
 - HTML scaffolds in `themes/custom-html` and `themes/commercial-html`
 - local JSON/file state under `.data`
+
+Each new deck has an independent Git repository. Successful agent runs commit
+content changes under the requesting user's identity. Existing decks get a
+baseline on their next agent run. See [Deck history](docs/deck-history.md).
 
 For current implementation rules, see `AGENTS.md`. For the current build status,
 see `docs/status-2026-06-23.md`.
@@ -52,7 +57,6 @@ DECKHAND_WEB_DIR=apps/web
 DEFAULT_SCAFFOLD=commercial-html
 DATABASE_URL=
 DATABASE_SSL=false
-LANGGRAPH_SCHEMA=langgraph
 PUBLIC_BASE_URL=http://127.0.0.1:4545
 APP_DOMAIN=app.example.com
 DECKS_DOMAIN=decks.example.com
@@ -99,11 +103,17 @@ plain files — `deck.json` (title + ordered slide list), one
 `runtime.js`, `runtime.css`) on a fixed 1280x720 stage scaled to the viewport,
 with keyboard navigation, a slide-index overlay, hash routing, and SSE
 auto-reload. They are served through the authenticated `/runtime/:deckId/#/1`
-route with no build step and no dev server. Two scaffolds ship in `themes/`:
+route with no rendering-time build and no dev server. Optional managed Tailwind
+compilation runs during agent authoring and saves static CSS in `theme.css`.
+Two scaffolds ship in `themes/`:
 `custom-html` (clean starter) and `commercial-html` (branded: TCCC Unity
 fonts, partner logo cover, stat cards); `commercial-html` is the default for
 new decks. Any scaffold containing a `deck.json` is treated as an HTML-runtime
 scaffold. See `docs/deck-authoring.md` for the authoring conventions.
+
+User-uploaded reference files are stored separately under each deck's
+`uploads/` folder. They are visible in the workbench file drawer and are
+read-only to the agent.
 
 Previews are static: the authenticated `/api/decks/:id/live` endpoint returns
 `/runtime/:deckId/#/1` for the workbench iframe. There are no per-deck dev
@@ -141,16 +151,21 @@ deck detail area. Per-deck `baseUrl`, employee model, admin model, and timeout
 settings are stored in deck metadata and take precedence over global Admin
 settings when that deck runs an agent instruction.
 
+Admins can control the sandbox from Admin settings. The global switches set the
+default for sandboxed Bash, network access, Python, and JavaScript. Admin deck
+tools can override each switch with `Use global setting`, `Enabled`, or
+`Disabled`. The sandbox is disabled by default. Enabling network access allows
+external requests from the virtual runtime.
+
 Agent edits are recorded as runs. The workbench receives a run id over the SSE
 stream, can cancel an in-flight run, and stores run status in Postgres when
 available or local JSON fallback state during development. All deck edits run
-through deepagents, a path-jailed filesystem runtime using
-`FilesystemBackend({ virtualMode: true })` and role-scoped filesystem
-permissions. Deepagents uses the configured OpenAI-compatible model provider
-underneath, but edits files through tools instead of using the old plain
-text-patch path. The runtime uses the v3 stream projection when
-available and forwards message tokens, tool-call/tool-result events, and file
-activity over the same deck message SSE stream.
+through `@earendil-works/pi-agent-core`, with a path-jailed filesystem tool set
+and role-scoped write permissions. Pi uses the configured OpenAI-compatible
+model provider underneath and forwards message tokens, tool-call/tool-result
+events, thinking deltas, and file activity over the same deck message SSE
+stream. Models that do not support reasoning still show their normal response
+and tool activity.
 
 Share links can be created with `view` or `edit` permission. The product-facing
 URL is `/client/:token`, a React client surface that handles optional share
@@ -173,13 +188,14 @@ written to Postgres when available. Deck owners and collaborators gate deck APIs
 runtime preview routes, exports, and deck-domain requests. In Postgres mode,
 decks are also bound to the configured app org row derived from `AUTH_ORG_NAME`
 and `AUTH_ORG_SLUG`; deck access denies records outside that app org even for
-admins. Chat history is
-stored in `chat_thread`/`chat_message` when Postgres is available, with a local
-JSON fallback. LangGraph checkpoint tables are set up through
-`@langchain/langgraph-checkpoint-postgres` in `LANGGRAPH_SCHEMA`, defaulting to
-`langgraph`. Without
-`DATABASE_URL`, the local JSON metadata fallback remains active for development
-and smoke tests.
+admins. Chat history is stored as one append-only JSONL transcript per deck
+under `DECKHAND_DATA_DIR/deck-sessions`. The transcript contains the full Pi
+message history, including tool calls and tool results. The Pi agent replays
+the effective transcript and reads the current deck files from disk for each
+run. Older turns are compacted when the configured character threshold is
+reached. XState manages the in-flight run lifecycle and adds its current state
+to SSE status events. Without `DATABASE_URL`, the rest of the local JSON
+metadata fallback remains active for development and smoke tests.
 
 Authentication uses one-time email links. With `DATABASE_URL` configured, the
 current `/api/auth/*` compatibility endpoints store users, invite tokens, and
@@ -209,76 +225,7 @@ the compatibility endpoint, where `AUTH_DEV_LINK=true` can expose local dev link
 Regenerate the committed schema with `npm run auth:schema` after changing
 better-auth plugins or auth schema options.
 
-## Standalone converters (kept, unwired from Deckhand)
+## Standalone Slidev converters
 
-The original converter CLIs remain available as independent tools. Deckhand's
-server does not call them.
-
-### Slidev to PPTX
-
-```sh
-npm run slidev-to-pptx -- /path/to/slides.md output.pptx
-```
-
-For the reference deck:
-
-```sh
-npm run slidev-to-pptx -- \
-  /home/ross/Documents/developer/omni_hub/slidev-commercial-profile/app/slides.md \
-  output.pptx \
-  --timeout 90000
-```
-
-By default this uses:
-
-- `--scale 2`, producing 1920x1080 captures for a 16:9 Slidev viewport
-- full-slide placement at `10 x 5.625` inches in PowerPoint
-
-Useful options:
-
-```sh
-npm run slidev-to-pptx -- slides.md output.pptx --slides 1-5
-npm run slidev-to-pptx -- slides.md output.pptx --scale 3
-```
-
-Screenshot rendering is the only export mode. The former `editable`/`hybrid`
-DOM-extraction modes were removed: high-fidelity HTML-to-editable-PPTX is not
-reliably solvable, and this product ships pixel-perfect view-only PPTX instead.
-
-### PPTX to Slidev
-
-```sh
-npm run pptx-to-slidev -- input.pptx --out ./input-slidev
-```
-
-If `--out` is omitted, the converter writes a Slidev project next to the input file using the PPTX basename plus `-slidev`.
-
-The generated project contains:
-
-- `slides.md`
-- extracted media assets
-- a minimal Slidev package scaffold
-
-## Verify
-
-Run the verifier after generating a screenshot-mode PPTX:
-
-```sh
-npm run verify -- output.pptx --slides 29 --scale 2
-```
-
-The verifier checks:
-
-- expected slide count
-- one screenshot image per slide
-- expected screenshot dimensions
-- full-bleed PPTX placement at `x=0`, `y=0`
-- full-slide size of `9144000 x 5143500` EMUs
-
-The packaged bin wrappers provide the same commands:
-
-```sh
-bin/slidev-to-pptx.js slides.md output.pptx
-bin/slidev-to-pptx-verify.js output.pptx --slides 29 --scale 2
-bin/pptx-to-slidev.js input.pptx --out ./input-slidev
-```
+The standalone Slidev-to-PPTX and PPTX-to-Slidev tools are in the sibling
+`../slidev-pptx-converters` project. DeckHand does not call them.

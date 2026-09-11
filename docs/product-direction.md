@@ -10,42 +10,77 @@ from.
 Employees open a deck and chat with an LLM that generates and edits static HTML
 slides, rendered live in the workbench. Decks support internal collaborators
 and edit locks, and are shared with clients via tokenized links (optional
-password, visitor identity capture). PPTX/PDF export is a flattened,
-pixel-perfect download — a feature, not the core product.
+password, visitor identity capture). Flattened PPTX and PDF preserve the
+rendered appearance. Native PPTX is an optional, lossy editable format.
 
 ## Decisions and non-goals
 
+- **Per-deck Git history.** New decks start with a content commit. Successful
+  agent runs commit changed content under the requester's identity. This is
+  platform-managed local history, not an agent shell capability. Existing
+  snapshots remain available. See [Deck history](deck-history.md).
 - **Deck substrate: static HTML deck folders.** Per-slide HTML files +
   `deck.json` manifest + theme CSS, served statically inside a fixed 1280x720
   slide runtime (the promoted `themes/custom-html` format). The LLM edits these
-  files directly through the deepagents runtime.
+  files directly through the pi-agent-core runtime.
+- **Managed Tailwind is optional for deck authoring.** The agent can use
+  `compile_tailwind` to generate static CSS from `tw:` classes in slide HTML.
+  DeckHand uses a pinned local compiler. It refreshes the managed CSS before
+  agent edits are saved. There is no rendering-time build, browser compiler,
+  per-deck npm installation, or plugin execution. The app UI remains Halfmoon.
 - **Slidev is retired as the runtime.** With the LLM as the author, Slidev's
   human-authoring ergonomics stopped paying for its operational cost (a Vite
   dev server per deck, preview supervision, build pipeline). The per-deck
   dev-server supervisor, `/live` proxy, and HMR upgrade path were removed.
-- **Editable PPTX is a non-goal.** High-fidelity HTML-to-editable-PPTX is not
-  reliably solvable (2026 landscape review: Slidev exports images per slide by
-  design; Marp's editable mode is LibreOffice PDF-import and lossy; Anthropic's
-  pptx skill removed its HTML-to-shapes helper). We ship pixel-perfect
-  view-only PPTX via Playwright screenshots + pptxgenjs, with a verifier.
+- **PPTX has two formats.** Flattened `pptx` remains the default. It uses
+  Playwright screenshots and pptxgenjs to preserve the rendered appearance.
+  Native `pptx-native` uses browser-computed geometry to create editable text
+  and shapes, with raster fallback for unsupported elements. Native export is
+  intentionally lossy. Do not hand-parse HTML or CSS to compute layout.
 - **Collaboration v1** = collaborators, edit locks, share links. Real-time CRDT
   co-editing is deliberately out of scope.
 - **Auth**: compatibility magic-link auth is the active path; the better-auth
   migration is parked, mounted only for Postgres deployments.
 
+## Edit and export consistency
+
+Run one application server per data directory. The JSON fallback serialises
+complete storage updates within that process. It does not support multiple
+writers in separate processes. Postgres deployments also use one application
+process while deck files, agent cancellation, and export queues remain local.
+
+One deck operation can run at a time. Agent requests, file saves, restores,
+and export input capture share this guard. A competing request returns 409.
+Client edits also respect the employee edit lock.
+
+The agent checks its final response and the deck revision before it saves
+changes. Failed or canceled model runs do not save their virtual workspace.
+Once the completed edit starts saving, cancellation returns 409.
+
+Exports copy deck content and the runtime before entering the queue. The job
+records a source revision hash. Later deck edits do not change this input.
+Temporary input copies are removed after the job finishes or at recovery.
+
+See [review follow-up](review-follow-up.md) for deferred deck isolation and
+the accepted client-share response design.
+
 ## As-built architecture (kept)
 
-- `apps/server` — Express/TS by domain: `agent` (deepagents, path-jailed
+- `apps/server` — Express/TS by domain: `agent` (pi-agent-core, path-jailed
   filesystem, SSE streaming), `api`, `auth`, `core`, `db` (Postgres optional,
   JSON fallback), `decks` (CRUD, locks, collaborators, shares, settings),
-  `export` (queued HTML-runtime screenshot jobs).
+  `export` (queued screenshot and native jobs with fixed input copies).
 - `apps/web` — React 19 + TanStack Query + Halfmoon; dashboard, deck detail,
   workbench (preview iframe + chat), templates, admin, `/client/:token` share
   surface.
-- `src/slidev-to-pptx` / `src/pptx-to-slidev` — the converter core.
-  Screenshot mode only (Playwright → pptxgenjs full-bleed + EMU verifier).
+- API route registration is split by domain under `apps/server/src/api`.
+  Shared access checks, input validation, response formatting, and instruction
+  execution have separate modules. `routes.ts` assembles the router.
+- Web feature components are under `apps/web/src/features`. Shared components
+  are under `components`, and presentation helpers are under `lib`.
+  The workbench file-loading hook is `features/workbench/useDeckFiles.js`.
 - `scripts/smoke-*.sh` — app, HTML exporter, exporter reconciliation,
-  security, auth-bridge, and auth-org; deepagents/postgres smokes are opt-in.
+  security, auth-bridge, and auth-org; Pi runtime smokes are opt-in.
 
 ## Phased plan
 
@@ -70,5 +105,5 @@ pixel-perfect download — a feature, not the core product.
 4. **Ship v1 runtime cleanup (done 2026-07-12).** Removed PPTX import, the
    server's legacy converter export branch, static draft/published builds and
    routes, markdown agent/store paths, legacy themes, and runtime dependencies.
-   The founding standalone converter CLI remains available but is unwired from
-   the server.
+   The founding standalone converter CLI was later moved to the sibling
+   `slidev-pptx-converters` project. It remains separate from the server.

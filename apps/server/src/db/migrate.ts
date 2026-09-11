@@ -1,6 +1,6 @@
 import dotenv from 'dotenv';
 import { loadConfig } from '../core/config.js';
-import { createPgPool, runMigrations, setupLangGraphCheckpointer } from './db.js';
+import { createPgPool, runMigrations } from './db.js';
 
 dotenv.config({ path: '.env' });
 if (process.env.SKIP_ENV_LOCAL !== 'true') {
@@ -17,7 +17,6 @@ if (!pool) {
 
 try {
   await runMigrations(config, pool);
-  await setupLangGraphCheckpointer(config);
   console.log('Database migrations applied.');
 } finally {
   await pool.end();
