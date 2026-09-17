@@ -4,33 +4,38 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getAdminSettings, listAgentModels, listUsers, queryKeys, updateAdminSettings, updateUser } from "../../api.js";
 
 import { Icon } from '../../components/Icon.jsx';
+import { TemplateLayoutGallery } from '../../components/TemplateLayoutGallery.jsx';
 
 export function TemplatesView({ scaffolds, loading }) {
   return (
     <section>
       <p className="page-eyebrow mb-1">Workspace</p>
       <h2 className="h3 mb-1">Templates</h2>
-      <p className="text-body-secondary mb-4" style={{ maxWidth: '44rem' }}>Every deck starts from a template: it carries the brand — fonts, colors, slide layouts — so the agent designs within your identity instead of from a blank page. Admins curate which templates are available.</p>
-      <div className="row g-3">
-        {loading ? <div className="col-12"><div className="card shadow-sm"><div className="card-body text-body-secondary">Loading templates...</div></div></div> : null}
-        {!loading && !scaffolds.length ? <div className="col-12"><div className="card shadow-sm"><div className="card-body text-body-secondary">No templates found.</div></div></div> : null}
+      <p className="text-body-secondary mb-4" style={{ maxWidth: '44rem' }}>Every deck starts from a template. Review the sample layouts below to see the visual language and available starting structures.</p>
+      {loading ? <div className="card shadow-sm"><div className="card-body text-body-secondary">Loading templates...</div></div> : null}
+      {!loading && !scaffolds.length ? <div className="card shadow-sm"><div className="card-body text-body-secondary">No templates are available.</div></div> : null}
+      {!loading ? <div className="d-grid gap-4">
         {scaffolds.map((scaffold) => (
-          <article className="col-12 col-lg-6" key={scaffold.key}>
-            <div className="card shadow-sm h-100">
-              <div className="card-body d-flex gap-3">
+          <article className="card shadow-sm overflow-hidden" key={scaffold.key}>
+            <div className="card-header d-flex flex-wrap align-items-start justify-content-between gap-3 p-3 p-md-4">
+              <div className="d-flex align-items-start gap-3">
                 <span className="hero-step-icon template-icon" aria-hidden="true"><Icon name="palette" size={20} /></span>
                 <div>
-                  <div className="d-flex align-items-start justify-content-between gap-2 mb-2">
+                  <div className="d-flex flex-wrap align-items-center gap-2 mb-1">
                     <h3 className="h5 mb-0">{scaffold.name}</h3>
                     {scaffold.isDefault ? <span className="badge text-bg-primary">Default</span> : null}
                   </div>
                   <p className="text-body-secondary small mb-0">{scaffold.description || scaffold.key}</p>
                 </div>
               </div>
+              <span className="badge text-bg-light">{scaffold.layouts?.length ?? 0} layouts</span>
+            </div>
+            <div className="card-body p-3 p-md-4">
+              <TemplateLayoutGallery layouts={scaffold.layouts} templateName={scaffold.name} />
             </div>
           </article>
         ))}
-      </div>
+      </div> : null}
     </section>
   );
 }

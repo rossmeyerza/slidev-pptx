@@ -7,7 +7,8 @@ import { betterAuthSignOut, getBetterAuthSession, requestBetterAuthMagicLink } f
  * @typedef {{ baseUrl?:string, memberModel?:string, adminModel?:string, timeoutMs?:number, sandbox?:AgentSandboxSettings, overrides?:Record<string, boolean|Record<string, boolean>> }} DeckAgentSettings
  * @typedef {{ id:string, title:string, owner:string, status:string, scaffoldKey?:string, activeEditorUserId?:string, updatedAt?:string, previewUrl?:string, publishedUrl?:string, shares?:ShareLink[], messages?:ChatMessage[], snapshots?:{id:string,createdAt:string}[], agent?:DeckAgentSettings, pptx?:{ id:string, format?:'pptx'|'pdf'|'markdown'|'pptx-native', status:string, downloadUrl?:string, error?:string, updatedAt?:string, verification?:{ slideCount:number, imageCount?:number, textRuns?:number, images?:number, rects?:number } } }} Deck
  * @typedef {{ id:string, deckId:string, userId:string, role:'editor'|'viewer', createdAt:string, user?:User }} Collaborator
- * @typedef {{ key:string, name:string, description:string, thumbnailUrl?:string, isDefault:boolean, isActive?:boolean, minRole?:'admin'|'employee' }} Scaffold
+ * @typedef {{ number:number, title:string, thumbnailUrl:string }} ScaffoldLayout
+ * @typedef {{ key:string, name:string, description:string, thumbnailUrl?:string, layouts?:ScaffoldLayout[], isDefault:boolean, isActive?:boolean, minRole?:'admin'|'employee' }} Scaffold
  * @typedef {{ id:string, url:string, name:string, email:string, permission?:'view'|'edit', hasPassword?:boolean, expiresAt?:string, viewCount?:number, lastViewedAt?:string }} ShareLink
  * @typedef {Deck & { share?:ShareLink, visitor?:{ id:string, name:string, email:string }, passwordRequired?:boolean, visitorRequired?:boolean, privacyNotice?:string }} SharedDeck
  * @typedef {{ role:'user'|'agent', content:string, createdAt?:string }} ChatMessage
@@ -18,6 +19,7 @@ export const queryKeys = {
   session: ['session'],
   decks: ['decks'],
   deck: (id) => ['deck', id],
+  agentContext: (id) => ['deck', id, 'agent-context'],
   collaborators: (id) => ['deck', id, 'collaborators'],
   scaffolds: ['scaffolds'],
   livePreview: (id) => ['deck', id, 'live-preview'],
@@ -109,6 +111,10 @@ export async function listDecks() {
 export async function getDeck(id) {
   const payload = await api(`/api/decks/${encodeURIComponent(id)}`);
   return normalizeDeck(payload.deck ?? payload.data ?? payload);
+}
+
+export function getDeckAgentContext(id) {
+  return api(`/api/decks/${encodeURIComponent(id)}/agent-context`);
 }
 
 export async function createDeck(input) {

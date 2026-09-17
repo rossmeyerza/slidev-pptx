@@ -1,4 +1,4 @@
-import type { AgentSandboxConfig, AgentSandboxSettings, AgentThinkingLevel, AppConfig, DeckRecord, UserRecord } from '../core/types.js';
+import type { AgentRunUsage, AgentSandboxConfig, AgentSandboxSettings, AgentThinkingLevel, AppConfig, DeckRecord, UserRecord } from '../core/types.js';
 import type { Message } from '@earendil-works/pi-ai';
 import { runPiAgentDeckEdit } from './piAgentRuntime.js';
 
@@ -8,6 +8,7 @@ export interface AgentEditResult {
   summary: string;
   model: string;
   sessionMessages?: Message[];
+  usage: AgentRunUsage;
 }
 
 export interface AgentRunConfig {

@@ -71,6 +71,16 @@ export async function generateThumbnail(deckDir: string, shellDir: string, outpu
   await fs.writeFile(outputPath, thumbnail);
 }
 
+export async function generateSlideThumbnails(deckDir: string, shellDir: string, outputPaths: string[]): Promise<void> {
+  if (!outputPaths.length) return;
+  const screenshots = await captureSlidePngs(deckDir, shellDir, {
+    slides: outputPaths.map((_, index) => index + 1),
+    scale: 1,
+  });
+  if (screenshots.length !== outputPaths.length) throw new Error('Could not capture all scaffold layout thumbnails');
+  await Promise.all(outputPaths.map((outputPath, index) => fs.writeFile(outputPath, screenshots[index])));
+}
+
 async function captureSlidePngs(deckDir: string, shellDir: string, options: CaptureSlidePngsOptions = {}): Promise<Buffer[]> {
   const scale = options.scale ?? 2;
   if (!Number.isFinite(scale) || scale <= 0) throw new Error('Capture scale must be a positive number');
@@ -117,6 +127,7 @@ async function captureSlidePngs(deckDir: string, shellDir: string, options: Capt
     const context = await browser.newContext({
       viewport: { width: SLIDE_WIDTH, height: SLIDE_HEIGHT },
       deviceScaleFactor: scale,
+      reducedMotion: 'reduce',
     });
     const page = await context.newPage();
     await page.goto(`http://127.0.0.1:${address.port}/`, { waitUntil: 'load' });

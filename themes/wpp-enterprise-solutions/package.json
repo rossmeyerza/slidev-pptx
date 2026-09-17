@@ -1,0 +1,9 @@
+{
+  "name": "WPP Enterprise Solutions",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Primary WPP Enterprise Solutions presentation system with WPP typography, warm orange signals, editorial layouts, and a branded halftone cover.",
+  "scripts": {
+    "preview": "echo \"Open this deck through the platform /runtime/:id route.\""
+  }
+}

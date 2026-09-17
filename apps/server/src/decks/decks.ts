@@ -1,17 +1,25 @@
 import { withStorageLock } from '../core/operations.js';
 import { initializeDeckHistory, replaceHistoryContent, type HistoryActor } from './history.js';
+import { createExportInput, removeExportInput } from '../export/exportInput.js';
 import { existsSync, promises as fs } from 'node:fs';
 import { withDeckOperation } from '../core/operations.js';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
-import type { AppConfig, DeckMeta, DeckRecord, ScaffoldRecord, UserRole } from '../core/types.js';
+import { createHash, randomUUID } from 'node:crypto';
+import type { AppConfig, DeckMeta, DeckRecord, ScaffoldLayoutRecord, ScaffoldRecord, UserRole } from '../core/types.js';
 import { readRequiredJson, readRequiredText, readText, writeJson, writeText } from '../core/storage.js';
 import type { PgPool } from '../db/db.js';
 import { SettingsService } from './settings.js';
-import { generateThumbnail } from '../export/htmlDeckExporter.js';
+import { generateSlideThumbnails, generateThumbnail } from '../export/htmlDeckExporter.js';
 
 const SNAPSHOT_ROOTS = ['deck.json', 'theme.css', 'slides', 'assets', 'public'] as const;
-const scaffoldThumbnailJobs = new Map<string, Promise<string>>();
+const thumbnailJobs = new Map<string, Promise<string>>();
+let thumbnailQueue = Promise.resolve();
+
+function queueThumbnail(task: () => Promise<string>): Promise<string> {
+  const queued = thumbnailQueue.then(task, task);
+  thumbnailQueue = queued.then(() => undefined, () => undefined);
+  return queued;
+}
 
 /**
  * Owns deck folders under `.data/decks/<id>`.
@@ -80,6 +88,7 @@ export class DeckStore {
           name: overrides.name || details.name || labelFromKey(key),
           description: overrides.description ?? details.description ?? '',
           thumbnailUrl: isActive && hasDeckManifest ? `/api/scaffolds/${encodeURIComponent(key)}/thumbnail` : undefined,
+          layouts: isActive && hasDeckManifest ? await this.scaffoldLayouts(key) : undefined,
           isDefault: key === defaultKey,
           isActive,
           minRole,
@@ -102,20 +111,128 @@ export class DeckStore {
     const outputPath = this.scaffoldThumbnailPath(normalizedKey);
     if (await isNonEmptyFile(outputPath)) return outputPath;
 
-    const pending = scaffoldThumbnailJobs.get(outputPath);
+    const pending = thumbnailJobs.get(outputPath);
     if (pending) return pending;
 
     const generation = this.generateScaffoldThumbnail(scaffoldDir, outputPath);
-    scaffoldThumbnailJobs.set(outputPath, generation);
+    thumbnailJobs.set(outputPath, generation);
     try {
       return await generation;
     } finally {
-      if (scaffoldThumbnailJobs.get(outputPath) === generation) scaffoldThumbnailJobs.delete(outputPath);
+      if (thumbnailJobs.get(outputPath) === generation) thumbnailJobs.delete(outputPath);
+    }
+  }
+
+  async scaffoldLayouts(key: string): Promise<ScaffoldLayoutRecord[]> {
+    await this.assertScaffoldExists(key);
+    const normalizedKey = normalizeScaffoldKey(key);
+    if (!normalizedKey) throw Object.assign(new Error('Invalid scaffold key'), { statusCode: 400 });
+    const scaffoldDir = this.scaffoldDir(normalizedKey);
+    const manifest = JSON.parse(await readRequiredText(path.join(scaffoldDir, 'deck.json'), 'Scaffold manifest')) as { slides?: unknown };
+    const slidePaths = Array.isArray(manifest.slides)
+      ? manifest.slides.filter((value): value is string => typeof value === 'string' && /^slides\/[^/]+\.html$/.test(value))
+      : [];
+    return Promise.all(slidePaths.map(async (slidePath, index) => {
+      const html = await readRequiredText(path.join(scaffoldDir, slidePath), 'Scaffold slide');
+      return {
+        number: index + 1,
+        title: scaffoldSlideTitle(html, slidePath),
+        thumbnailUrl: `/api/scaffolds/${encodeURIComponent(normalizedKey)}/layouts/${index + 1}/thumbnail`,
+      };
+    }));
+  }
+
+  async scaffoldLayoutThumbnail(key: string, slideNumber: number): Promise<string> {
+    await this.assertScaffoldExists(key);
+    const normalizedKey = normalizeScaffoldKey(key);
+    if (!normalizedKey) throw Object.assign(new Error('Invalid scaffold key'), { statusCode: 400 });
+    const layouts = await this.scaffoldLayouts(normalizedKey);
+    if (!Number.isInteger(slideNumber) || slideNumber < 1 || slideNumber > layouts.length) {
+      throw Object.assign(new Error(`Scaffold layout not found: ${slideNumber}`), { statusCode: 404 });
+    }
+    const cacheDir = this.scaffoldLayoutThumbnailDir(normalizedKey);
+    const outputPaths = layouts.map((layout) => path.join(cacheDir, `${layout.number}.png`));
+    const outputPath = outputPaths[slideNumber - 1];
+    if (await isNonEmptyFile(outputPath)) return outputPath;
+
+    const jobKey = path.join(cacheDir, '.layouts');
+    const pending = thumbnailJobs.get(jobKey);
+    if (pending) {
+      await pending;
+      return outputPath;
+    }
+
+    const generation = queueThumbnail(async () => {
+      await fs.mkdir(cacheDir, { recursive: true });
+      await generateSlideThumbnails(this.scaffoldDir(normalizedKey), path.join(this.config.repoRoot, 'runtime'), outputPaths);
+      return outputPath;
+    });
+    thumbnailJobs.set(jobKey, generation);
+    try {
+      return await generation;
+    } finally {
+      if (thumbnailJobs.get(jobKey) === generation) thumbnailJobs.delete(jobKey);
+    }
+  }
+
+  async deckThumbnail(id: string): Promise<string> {
+    this.assertDeckId(id);
+    const prepared = await withDeckOperation(this.deckPath(id), async () => {
+      const deck = await this.get(id);
+      const revision = await this.deckThumbnailRevision(deck.meta.updatedAt);
+      const cacheDir = path.join(this.config.dataDir, 'thumbnails', 'decks', id);
+      const outputPath = path.join(cacheDir, `${revision}.png`);
+      if (await isNonEmptyFile(outputPath)) return { cacheDir, outputPath };
+      const pending = thumbnailJobs.get(outputPath);
+      if (pending) return { cacheDir, outputPath, pending };
+      const captureId = randomUUID();
+      const captured = await createExportInput(this.config.dataDir, captureId, this.deckDir(id), path.join(this.config.repoRoot, 'runtime'));
+      return { cacheDir, outputPath, captureId, captured };
+    });
+    if (prepared.pending) return prepared.pending;
+    if (!prepared.captured || !prepared.captureId) return prepared.outputPath;
+    const generation = queueThumbnail(() => this.generateDeckThumbnail(prepared.captureId!, prepared.captured!.deckDir, prepared.captured!.shellDir, prepared.cacheDir, prepared.outputPath));
+    thumbnailJobs.set(prepared.outputPath, generation);
+    try {
+      return await generation;
+    } finally {
+      if (thumbnailJobs.get(prepared.outputPath) === generation) thumbnailJobs.delete(prepared.outputPath);
+    }
+  }
+
+  private async deckThumbnailRevision(updatedAt: string): Promise<string> {
+    const digest = createHash('sha256').update(updatedAt);
+    const shellDir = path.join(this.config.repoRoot, 'runtime');
+    for (const name of ['index.html', 'runtime.js', 'runtime.css']) {
+      const stat = await fs.stat(path.join(shellDir, name), { bigint: true });
+      digest.update(name).update('\0').update(String(stat.size)).update('\0').update(String(stat.mtimeNs)).update('\0');
+    }
+    return digest.digest('hex');
+  }
+
+  private async generateDeckThumbnail(captureId: string, deckDir: string, shellDir: string, cacheDir: string, outputPath: string): Promise<string> {
+    await fs.mkdir(cacheDir, { recursive: true });
+    const tempPath = path.join(cacheDir, `.thumbnail-${randomUUID()}.png`);
+    try {
+      await generateThumbnail(deckDir, shellDir, tempPath);
+      await fs.rename(tempPath, outputPath);
+      const entries = await fs.readdir(cacheDir, { withFileTypes: true });
+      await Promise.all(entries
+        .filter((entry) => entry.isFile() && entry.name.endsWith('.png') && path.join(cacheDir, entry.name) !== outputPath)
+        .map((entry) => fs.unlink(path.join(cacheDir, entry.name))));
+      return outputPath;
+    } finally {
+      await fs.rm(tempPath, { force: true }).catch(() => undefined);
+      await removeExportInput(this.config.dataDir, captureId);
     }
   }
 
   private scaffoldThumbnailPath(normalizedKey: string): string {
     return path.join(this.config.dataDir, 'thumbnails', `${normalizedKey}.png`);
+  }
+
+  private scaffoldLayoutThumbnailDir(normalizedKey: string): string {
+    return path.join(this.config.dataDir, 'thumbnails', 'scaffolds', normalizedKey);
   }
 
   private async generateScaffoldThumbnail(scaffoldDir: string, outputPath: string): Promise<string> {
@@ -265,8 +382,9 @@ export class DeckStore {
       await writeText(path.join(target, 'deck.json'), `${JSON.stringify(manifest, null, 2)}\n`);
       await writeJson(path.join(target, 'package.json'), { name: input.name.trim(), description: input.description?.trim() ?? '', private: true, version: '1.0.0' });
       // Drop any thumbnail cached under this key by a prior template of the same
-      // name (deleted then re-created) so the new template renders its own slide 1.
+      // name (deleted then re-created) so the new template renders its own slides.
       await fs.rm(this.scaffoldThumbnailPath(key), { force: true }).catch(() => undefined);
+      await fs.rm(this.scaffoldLayoutThumbnailDir(key), { recursive: true, force: true }).catch(() => undefined);
       return (await this.listScaffolds({ includeInactive: true, userRole: 'admin' })).find((item) => item.key === key)!;
     });
   }
@@ -465,7 +583,12 @@ export class DeckStore {
   async delete(id: string): Promise<void> {
     return withDeckOperation(this.deckPath(id), async () => {
       this.assertDeckId(id);
+      const thumbnailDir = path.join(this.config.dataDir, 'thumbnails', 'decks', id);
+      await Promise.allSettled([...thumbnailJobs.entries()]
+        .filter(([file]) => file.startsWith(`${thumbnailDir}${path.sep}`))
+        .map(([, job]) => job));
       await fs.rm(this.deckDir(id), { recursive: true, force: true });
+      await fs.rm(thumbnailDir, { recursive: true, force: true });
       if (this.pool) {
         await this.pool.query('delete from deck where id = $1', [id]);
       }
@@ -702,6 +825,15 @@ export class DeckStore {
 
 function snapshotTimestamp(): string {
   return new Date().toISOString().replace(/[:.]/g, '-');
+}
+
+function scaffoldSlideTitle(html: string, slidePath: string): string {
+  const title = html.match(/\bdata-title\s*=\s*["']([^"']+)["']/i)?.[1]?.trim();
+  if (title) return title;
+  return path.basename(slidePath, '.html')
+    .replace(/^\d+-/, '')
+    .replace(/[-_]+/g, ' ')
+    .replace(/\b\w/g, (character) => character.toUpperCase());
 }
 
 function isSnapshotId(value: string): boolean {

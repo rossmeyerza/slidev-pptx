@@ -12,6 +12,8 @@ import { Type, type AssistantMessage, type Context, type Model, type Message, ty
 import { Bash, InMemoryFs, type BashExecResult, type CommandName } from 'just-bash';
 import type { AgentSandboxConfig, AgentThinkingLevel, AppConfig, DeckRecord, UserRecord } from '../core/types.js';
 import { agentApiKey, agentRunConfig } from './agent.js';
+import { AgentUsageTracker, loadProviderModel } from './usage.js';
+import type { AgentRunUsage } from '../core/types.js';
 
 export interface PiAgentEditResult {
   mode: 'workspace';
@@ -19,6 +21,7 @@ export interface PiAgentEditResult {
   summary: string;
   model: string;
   sessionMessages?: Message[];
+  usage: AgentRunUsage;
 }
 
 export type PiAgentEventHandler = (event: string, data: unknown) => void;
@@ -27,6 +30,7 @@ export interface PiAgentCompaction {
   messages: Message[];
   summary: string;
   coveredMessageCount: number;
+  usage: AgentRunUsage;
 }
 
 const readFileParameters = Type.Object({
@@ -274,7 +278,9 @@ export async function runPiAgentDeckEdit(
     options.signal?.throwIfAborted();
     await prepareDeckHistory(deckRoot);
     const runConfig = agentRunConfig(config, user, deck);
-    const model = createPiModel(runConfig.model, runConfig.baseUrl);
+    const resolvedModel = await loadProviderModel(runConfig.model, runConfig.baseUrl, agentApiKey(config));
+    const model = resolvedModel.model;
+    const usageTracker = new AgentUsageTracker(resolvedModel.hasCatalogPricing);
     const emit = options.onEvent;
     const workspace = await VirtualDeckWorkspace.create(deckRoot, runConfig.sandbox, emit);
     const tools = createWorkspaceTools(deckRoot, emit, workspace, runConfig.sandbox);
@@ -282,6 +288,7 @@ export async function runPiAgentDeckEdit(
       ...streamOptions,
       apiKey: agentApiKey(config),
       timeoutMs: runConfig.timeoutMs,
+      fetch: usageTracker.fetch,
     });
     const agent = new Agent({
       initialState: {
@@ -338,17 +345,22 @@ export async function runPiAgentDeckEdit(
       await refreshTailwind(workspace, false, options.signal);
       options.signal?.throwIfAborted();
       options.beforeCommit?.();
-      let parsed!: Omit<PiAgentEditResult, 'model'>;
+      let parsed!: Omit<PiAgentEditResult, 'model' | 'usage' | 'sessionMessages'>;
       await workspace.persist(async () => {
         parsed = await parsePiAgentResult(agent, deckRoot, before);
         if (parsed.changedFiles?.length) {
           await commitDeckHistory(deckRoot, user, parsed.summary, { runId: options.runId ?? crypto.randomUUID() });
         }
       });
-      return { ...parsed, model: runConfig.model, sessionMessages: agent.state.messages.slice((options.history ?? []).length).filter(isLlmMessage) };
+      const sessionMessages = agent.state.messages.slice((options.history ?? []).length).filter(isLlmMessage);
+      return { ...parsed, model: runConfig.model, sessionMessages, usage: await usageTracker.summarize(sessionMessages) };
     } catch (error) {
       const failure = error instanceof Error ? error : new Error(String(error));
-      throw Object.assign(failure, { failedSessionMessages: agent.state.messages.slice((options.history ?? []).length).filter(isLlmMessage) });
+      const failedSessionMessages = agent.state.messages.slice((options.history ?? []).length).filter(isLlmMessage);
+      throw Object.assign(failure, {
+        failedSessionMessages,
+        agentUsage: await usageTracker.summarize(failedSessionMessages),
+      });
     } finally {
       unsubscribe();
       options.signal?.removeEventListener('abort', abort);
@@ -384,7 +396,9 @@ export async function compactPiAgentHistory(
 
   options.onEvent?.('status', { status: 'compacting_session' });
   const runConfig = agentRunConfig(config, user, deck);
-  const model = createPiModel(runConfig.model, runConfig.baseUrl);
+  const resolvedModel = await loadProviderModel(runConfig.model, runConfig.baseUrl, agentApiKey(config));
+  const model = resolvedModel.model;
+  const usageTracker = new AgentUsageTracker(resolvedModel.hasCatalogPricing);
   const stream = streamOpenAICompletions(model, {
     systemPrompt: [
       'Summarize the earlier deck editing conversation for another agent.',
@@ -399,17 +413,19 @@ export async function compactPiAgentHistory(
     temperature: 0,
     reasoning: options.thinkingLevel === 'off' ? undefined : options.thinkingLevel ?? 'low',
     signal: options.signal,
+    fetch: usageTracker.fetch,
   });
   let summary = '';
   for await (const event of stream) {
     if (event.type === 'text_delta') summary += event.delta;
   }
   const result = await stream.result();
+  const usage = await usageTracker.summarize([result]);
   if (result.stopReason === 'error' || result.stopReason === 'aborted') {
-    throw new Error(result.errorMessage ?? 'Session compaction failed');
+    throw Object.assign(new Error(result.errorMessage ?? 'Session compaction failed'), { agentUsage: usage });
   }
   summary = summary.trim();
-  if (!summary) throw new Error('Session compaction returned an empty summary');
+  if (!summary) throw Object.assign(new Error('Session compaction returned an empty summary'), { agentUsage: usage });
   return {
     messages: [
       {
@@ -421,6 +437,7 @@ export async function compactPiAgentHistory(
     ],
     summary,
     coveredMessageCount: preserveFrom,
+    usage,
   };
 }
 
@@ -437,21 +454,6 @@ function compactionBoundary(messages: Message[]): number {
   if (userIndexes.length < 2) return 0;
   const turnsToKeep = Math.min(2, userIndexes.length - 1);
   return userIndexes[userIndexes.length - turnsToKeep];
-}
-
-function createPiModel(id: string, baseUrl: string): Model<'openai-completions'> {
-  return {
-    id,
-    name: id,
-    api: 'openai-completions',
-    provider: 'deckhand-proxy',
-    baseUrl: baseUrl.replace(/\/$/, ''),
-    reasoning: true,
-    input: ['text'],
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    contextWindow: 200_000,
-    maxTokens: 32_000,
-  };
 }
 
 export function createWorkspaceTools(deckRoot: string, emit?: PiAgentEventHandler, workspace?: VirtualDeckWorkspace, sandbox?: AgentSandboxConfig): AgentTool[] {
@@ -601,7 +603,7 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.+^${}()|[\]\\]/g, '\\$&');
 }
 
-async function parsePiAgentResult(agent: Agent, root: string, before: Map<string, string>): Promise<Omit<PiAgentEditResult, 'model'>> {
+async function parsePiAgentResult(agent: Agent, root: string, before: Map<string, string>): Promise<Omit<PiAgentEditResult, 'model' | 'usage' | 'sessionMessages'>> {
   const changedFiles = await changedWorkspaceFiles(root, before);
   const assistant = [...agent.state.messages].reverse().find((message): message is AssistantMessage => message.role === 'assistant');
   const text = assistant ? textFromAssistant(assistant) : '';

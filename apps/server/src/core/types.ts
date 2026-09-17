@@ -78,9 +78,16 @@ export interface ScaffoldRecord {
   name: string;
   description: string;
   thumbnailUrl?: string;
+  layouts?: ScaffoldLayoutRecord[];
   isDefault: boolean;
   isActive: boolean;
   minRole: UserRole;
+}
+
+export interface ScaffoldLayoutRecord {
+  number: number;
+  title: string;
+  thumbnailUrl: string;
 }
 
 export interface ShareRecord {
@@ -153,6 +160,19 @@ export interface ExportJob {
 
 export type AgentRunStatus = 'running' | 'done' | 'canceled' | 'error';
 
+export interface AgentRunUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  totalTokens: number;
+  costUsd: number;
+  costComplete: boolean;
+  costSource: 'provider' | 'catalog' | 'mixed' | 'unavailable';
+  estimated: boolean;
+  responseModels: string[];
+}
+
 export interface AgentRunRecord {
   id: string;
   deckId: string;
@@ -160,9 +180,13 @@ export interface AgentRunRecord {
   status: AgentRunStatus;
   model: string;
   roleScope: 'admin' | 'member';
+  actorId: string;
+  actorName: string;
+  actorType: 'user' | 'share-visitor';
   startedAt: string;
   endedAt?: string;
   error?: string;
+  usage?: AgentRunUsage;
 }
 
 export interface AppConfig {

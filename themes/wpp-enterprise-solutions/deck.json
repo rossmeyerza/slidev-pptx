@@ -1,0 +1,12 @@
+{
+  "title": "Untitled deck",
+  "theme": "theme.css",
+  "transition": "slide",
+  "slides": [
+    "slides/01-cover.html",
+    "slides/02-opportunity.html",
+    "slides/03-priorities.html",
+    "slides/04-plan.html",
+    "slides/05-close.html"
+  ]
+}

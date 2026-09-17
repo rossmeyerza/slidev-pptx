@@ -14,6 +14,7 @@ import { DeckDetail } from './features/decks/DeckDetail.jsx';
 import { HistoryDrawer } from './features/decks/HistoryDrawer.jsx';
 import { Workbench } from './features/workbench/Workbench.jsx';
 import { AdminView, TemplatesView } from './features/admin/AdminView.jsx';
+import { AgentGuide } from './features/docs/AgentGuide.jsx';
 
 export function App() {
   const queryClient = useQueryClient();
@@ -97,6 +98,7 @@ export function App() {
   const navigateToView = (nextView, deckId = selectedDeckId) => {
     const paths = {
       dashboard: '/',
+      docs: '/docs',
       templates: '/templates',
       admin: '/admin',
       detail: deckId ? `/decks/${encodeURIComponent(deckId)}` : '/',
@@ -158,13 +160,19 @@ export function App() {
           Deckhand
         </a>
         <span className="topbar-context">{topbarContext(view, selectedDeck)}</span>
-        <button type="button" className="btn btn-sm btn-ghost-inverse ms-auto d-inline-flex align-items-center" onClick={toggleTheme} aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
-          {theme === 'dark' ? (
-            <Icon name="sun" size={20} />
-          ) : (
-            <Icon name="moon" size={20} />
-          )}
-        </button>
+        <div className="ms-auto d-flex align-items-center gap-1">
+          <a className={`btn btn-sm btn-ghost-inverse d-inline-flex align-items-center gap-2${view === 'docs' ? ' active' : ''}`} href="/docs" onClick={(event) => { event.preventDefault(); navigateToView('docs'); }} aria-label="Agent guide" aria-current={view === 'docs' ? 'page' : undefined}>
+            <Icon name="docs" size={19} />
+            <span className="d-none d-sm-inline">Agent guide</span>
+          </a>
+          <button type="button" className="btn btn-sm btn-ghost-inverse d-inline-flex align-items-center" onClick={toggleTheme} aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
+            {theme === 'dark' ? (
+              <Icon name="sun" size={20} />
+            ) : (
+              <Icon name="moon" size={20} />
+            )}
+          </button>
+        </div>
       </header>
 
       <main className={`app-main${view === 'workbench' ? ' mw-100 p-3' : ''}`}>
@@ -295,6 +303,8 @@ export function App() {
             onHistory={() => { setToast(null); setHistoryDeck(selectedDeck); }}
             deck={selectedDeck}
             currentUser={user}
+            scaffolds={scaffoldsQuery.data ?? []}
+            scaffoldsLoading={scaffoldsQuery.isLoading}
             onBack={async () => {
               if (selectedDeck) {
                 await releaseDeckLock(selectedDeck.id).then(refreshDeck).catch(() => null);
@@ -327,6 +337,8 @@ export function App() {
         ) : null}
 
         {view === 'templates' ? <TemplatesView scaffolds={scaffoldsQuery.data ?? []} loading={scaffoldsQuery.isLoading} /> : null}
+
+        {view === 'docs' ? <AgentGuide /> : null}
 
         {view === 'admin' && user.role === 'admin' ? (
           <AdminView
@@ -377,12 +389,14 @@ export function appRouteFromPath(pathname) {
   }
 
   if (/^\/templates\/?$/.test(pathname)) return { view: 'templates', selectedDeckId: '' };
+  if (/^\/docs\/?$/.test(pathname)) return { view: 'docs', selectedDeckId: '' };
   if (/^\/admin\/?$/.test(pathname)) return { view: 'admin', selectedDeckId: '' };
   return { view: 'dashboard', selectedDeckId: '' };
 }
 
 export function topbarContext(view, deck) {
   if (view === 'templates') return 'Templates';
+  if (view === 'docs') return 'Agent guide';
   if (view === 'admin') return 'Admin';
   if ((view === 'detail' || view === 'workbench') && deck) return deck.title;
   return 'Decks';

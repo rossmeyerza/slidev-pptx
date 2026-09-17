@@ -17,6 +17,7 @@ import { ShareService } from '../apps/server/dist/decks/share.js';
 import { ChatService } from '../apps/server/dist/decks/chat.js';
 import { AuthService } from '../apps/server/dist/auth/auth.js';
 import { AgentRunService } from '../apps/server/dist/agent/agentRuns.js';
+import { AgentUsageTracker, mergeAgentUsage } from '../apps/server/dist/agent/usage.js';
 import { runPiAgentDeckEdit, assertAgentCompleted } from '../apps/server/dist/agent/piAgentRuntime.js';
 import { createExportInput, removeExportInput } from '../apps/server/dist/export/exportInput.js';
 import { ExportService } from '../apps/server/dist/export/exporter.js';
@@ -105,17 +106,59 @@ test('cancel checks deck ownership and cannot replace a terminal state', async (
   const { config, deck } = await fixture(t);
   const runs = new AgentRunService(config);
   const controller = new AbortController();
-  const run = await runs.start({ deckId: deck.meta.id, model: 'test', roleScope: 'member', controller });
+  const run = await runs.start({ deckId: deck.meta.id, model: 'test', roleScope: 'member', actorId: 'member', actorName: 'Member', actorType: 'user', controller });
   await assert.rejects(runs.cancel(run.id, 'another-deck'), { statusCode: 404 });
   assert.equal(controller.signal.aborted, false);
   await runs.cancel(run.id, deck.meta.id);
   assert.equal(controller.signal.aborted, true);
-  assert.equal((await runs.finish(run.id, 'done')).status, 'canceled');
-  const second = await runs.start({ deckId: deck.meta.id, model: 'test', roleScope: 'member', controller: new AbortController() });
+  const canceledUsage = { inputTokens: 10, outputTokens: 2, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 12, costUsd: 0.01, costComplete: true, costSource: 'provider', estimated: false, responseModels: ['test'] };
+  const canceled = await runs.finish(run.id, 'done', undefined, canceledUsage);
+  assert.equal(canceled.status, 'canceled');
+  assert.equal(canceled.usage.costUsd, 0.01);
+  const second = await runs.start({ deckId: deck.meta.id, model: 'test', roleScope: 'member', actorId: 'member', actorName: 'Member', actorType: 'user', controller: new AbortController() });
   runs.beginCommit(second.id);
   await assert.rejects(runs.cancel(second.id, deck.meta.id), { statusCode: 409 });
   await runs.finish(second.id, 'done');
   assert.equal((await runs.cancel(second.id, deck.meta.id)).status, 'done');
+});
+
+test('run usage is attributed and deck totals are owner scoped', async (t) => {
+  const { config, deck } = await fixture(t);
+  const runs = new AgentRunService(config);
+  const usage = (costUsd) => ({ inputTokens: 100, outputTokens: 20, cacheReadTokens: 10, cacheWriteTokens: 0, totalTokens: 130, costUsd, costComplete: true, costSource: 'provider', estimated: false, responseModels: ['test'] });
+  const first = await runs.start({ deckId: deck.meta.id, model: 'test', roleScope: 'member', actorId: 'one', actorName: 'One', actorType: 'user', controller: new AbortController() });
+  const second = await runs.start({ deckId: deck.meta.id, model: 'test', roleScope: 'member', actorId: 'two', actorName: 'Two', actorType: 'user', controller: new AbortController() });
+  await runs.finish(first.id, 'done', undefined, usage(0.12));
+  await runs.finish(second.id, 'done', undefined, usage(0.34));
+  const editor = await runs.summarize(deck.meta.id, 'one', false);
+  assert.equal(editor.mine.costUsd, 0.12);
+  assert.equal(editor.deck, undefined);
+  const owner = await runs.summarize(deck.meta.id, 'one', true);
+  assert.equal(owner.deck.costUsd, 0.46);
+  assert.equal(owner.contributors.length, 2);
+});
+
+test('WPP response costs take precedence over catalog estimates', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  globalThis.fetch = async () => new Response([
+    'data: {"id":"response-1","usage":{"wpp_cost":{"currency":"USD","actualCostIsEst":false,"total_cost_usd":0.1234}}}',
+    '',
+    'data: [DONE]',
+    '',
+  ].join('\n'), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  const tracker = new AgentUsageTracker(true);
+  await tracker.fetch('http://provider.test/v1/chat/completions');
+  const summary = await tracker.summarize([{
+    role: 'assistant', content: [], api: 'openai-completions', provider: 'test', model: 'test', responseId: 'response-1',
+    usage: { input: 100, output: 20, cacheRead: 0, cacheWrite: 0, totalTokens: 120, cost: { input: 0.1, output: 0.1, cacheRead: 0, cacheWrite: 0, total: 0.2 } },
+    stopReason: 'stop', timestamp: Date.now(),
+  }]);
+  assert.equal(summary.costUsd, 0.1234);
+  assert.equal(summary.costSource, 'provider');
+  assert.equal(summary.costComplete, true);
+  assert.equal(summary.estimated, false);
+  assert.equal(mergeAgentUsage(summary, { ...summary, costUsd: 0.1 }).costUsd, 0.2234);
 });
 
 test('Pi errors that resolve prompt are rejected by the completion check', async () => {
@@ -142,6 +185,11 @@ async function runWithProvider(t, outcome) {
   let requests = 0;
   const baseUrl = await listen(t, async (req, res) => {
     for await (const _chunk of req) { /* Drain the request. */ }
+    if (req.url === '/v1/models') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data: [{ id: 'review-model', name: 'Review model', reasoning: true, input: ['text'], cost: { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 }, context_window: 200000, max_tokens: 32000 }] }));
+      return;
+    }
     requests += 1;
     if (requests > 1) {
       secondTurn.resolve();
@@ -166,9 +214,12 @@ async function runWithProvider(t, outcome) {
     const delta = first
       ? { role: 'assistant', tool_calls: toolCalls }
       : { role: 'assistant', content: 'Updated the deck.' };
-    const chunk = (value, finish_reason = null) => ({ id: 'review', object: 'chat.completion.chunk', created: 1, model: 'review-model', choices: [{ index: 0, delta: value, finish_reason }] });
+    const responseId = `review-${requests}`;
+    const chunk = (value, finish_reason = null) => ({ id: responseId, object: 'chat.completion.chunk', created: 1, model: 'review-model', choices: [{ index: 0, delta: value, finish_reason }] });
     res.write(`data: ${JSON.stringify(chunk(delta))}\n\n`);
-    res.write(`data: ${JSON.stringify(chunk({}, first ? 'tool_calls' : 'stop'))}\n\n`);
+    const finalChunk = chunk({}, first ? 'tool_calls' : 'stop');
+    finalChunk.usage = { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120, wpp_cost: { currency: 'USD', actualCostIsEst: false, total_cost_usd: 0.01 } };
+    res.write(`data: ${JSON.stringify(finalChunk)}\n\n`);
     res.end('data: [DONE]\n\n');
   });
   config.agent.baseUrl = `${baseUrl}/v1`;
@@ -186,6 +237,9 @@ async function runWithProvider(t, outcome) {
   const result = await settled;
   if (['success', 'tailwind', 'prune', 'nochange'].includes(outcome)) {
     assert.equal(result.error, undefined);
+    assert.equal(result.value.usage.costUsd, 0.02);
+    assert.equal(result.value.usage.costSource, 'provider');
+    assert.equal(result.value.usage.totalTokens, 240);
     if (outcome === 'nochange') {
       assert.equal(await git('rev-parse', 'HEAD'), originalHead);
       assert.deepEqual(result.value.changedFiles, []);
@@ -283,7 +337,7 @@ test('HTTP routes preserve share fields and enforce edit and run boundaries', as
   await decks.releaseEditLock(deck.meta.id, 'employee');
   const other = await decks.create({ title: 'Other', ownerUserId: 'dev-auth-bypass-admin' });
   const runs = new AgentRunService(config);
-  const run = await runs.start({ deckId: deck.meta.id, model: 'test', roleScope: 'admin', controller: new AbortController() });
+  const run = await runs.start({ deckId: deck.meta.id, model: 'test', roleScope: 'admin', actorId: 'admin', actorName: 'Admin', actorType: 'user', controller: new AbortController() });
   const wrongDeck = await fetch(`${baseUrl}/api/decks/${other.meta.id}/runs/${run.id}/cancel`, { method: 'POST', headers: json, body: '{}' });
   assert.equal(wrongDeck.status, 404);
   assert.equal((await runs.list(deck.meta.id))[0].status, 'running');

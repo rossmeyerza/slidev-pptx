@@ -2,13 +2,14 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { startWorkbenchTour } from "../../tour.js";
-import { getDeckFile, saveDeckFile, queryKeys, startLivePreview } from "../../api.js";
+import { getDeckAgentContext, getDeckFile, saveDeckFile, queryKeys, startLivePreview } from "../../api.js";
 import { useDeckFiles } from './useDeckFiles.js';
 const CodeEditor = lazy(() => import('../../components/CodeEditor.jsx'));
 import { ConversationMessage, ToolAccordion } from './ConversationMessage.jsx';
 
 import { Icon } from '../../components/Icon.jsx';
 import { PreviewFrame } from '../../components/PreviewFrame.jsx';
+import { TemplateLayoutGallery } from '../../components/TemplateLayoutGallery.jsx';
 import { formatStreamStatus, formatPreviewStatus, previewStatusClass } from '../../lib/presentation.js';
 
 export const THINKING_LEVEL_OPTIONS = [
@@ -21,7 +22,7 @@ export const THINKING_LEVEL_OPTIONS = [
   { value: 'max', label: 'Maximum' },
 ];
 
-export function Workbench({ deck, currentUser, onBack, onSend, onCancel, onRevert, onUpload, onHistory }) {
+export function Workbench({ deck, currentUser, scaffolds = [], scaffoldsLoading = false, onBack, onSend, onCancel, onRevert, onUpload, onHistory }) {
   const [instruction, setInstruction] = useState('');
   const [sendError, setSendError] = useState('');
   const [streamStatus, setStreamStatus] = useState('');
@@ -38,6 +39,7 @@ export function Workbench({ deck, currentUser, onBack, onSend, onCancel, onRever
     }
   });
   const [currentRunId, setCurrentRunId] = useState('');
+  const [activeModel, setActiveModel] = useState('');
   const [sending, setSending] = useState(false);
   const [previewReload, setPreviewReload] = useState(0);
   const [targetCurrentSlide, setTargetCurrentSlide] = useState(false);
@@ -89,6 +91,12 @@ export function Workbench({ deck, currentUser, onBack, onSend, onCancel, onRever
     staleTime: 30_000,
     retry: 1,
   });
+  const agentContext = useQuery({
+    queryKey: queryKeys.agentContext(deck?.id ?? ''),
+    queryFn: () => getDeckAgentContext(deck.id),
+    enabled: Boolean(deck?.id),
+    staleTime: 15_000,
+  });
   useEffect(() => {
     try { localStorage.setItem('deckhand-thinking-level', thinkingLevel); } catch {}
   }, [thinkingLevel]);
@@ -106,6 +114,8 @@ export function Workbench({ deck, currentUser, onBack, onSend, onCancel, onRever
   const previewUrl = livePreview.data?.url ?? deck.previewUrl;
   const lockedByOther = Boolean(deck.activeEditorUserId && deck.activeEditorUserId !== currentUser?.id);
   const previewStatus = livePreview.isError ? 'fallback' : livePreview.isFetching ? 'starting' : 'custom';
+  const displayModel = activeModel || agentContext.data?.model;
+  const currentScaffold = scaffolds.find((item) => item.key === deck.scaffoldKey);
 
   return (
     <section>
@@ -114,7 +124,7 @@ export function Workbench({ deck, currentUser, onBack, onSend, onCancel, onRever
           <p className="page-eyebrow mb-1">Workbench</p>
           <h2 className="h3 mb-0">{deck.title}</h2>
         </div>
-        <div className="d-flex flex-wrap gap-2"><button className="btn btn-outline-secondary d-inline-flex align-items-center gap-2" type="button" onClick={onHistory} disabled={sending}><Icon name="history" />History</button><button className="btn btn-outline-secondary d-inline-flex align-items-center gap-2" type="button" onClick={startWorkbenchTour}><Icon name="eye" />Quick tour</button><button className="btn btn-outline-secondary" type="button" onClick={onBack}>Back to deck</button></div>
+        <div className="d-flex flex-wrap gap-2"><button className="btn btn-outline-secondary d-inline-flex align-items-center gap-2" type="button" data-bs-toggle="offcanvas" data-bs-target="#deck-layouts-drawer"><Icon name="templates" />Layouts</button><button className="btn btn-outline-secondary d-inline-flex align-items-center gap-2" type="button" onClick={onHistory} disabled={sending}><Icon name="history" />History</button><button className="btn btn-outline-secondary d-inline-flex align-items-center gap-2" type="button" onClick={startWorkbenchTour}><Icon name="eye" />Quick tour</button><button className="btn btn-outline-secondary" type="button" onClick={onBack}>Back to deck</button></div>
       </div>
 
       <div className="workbench-grid">
@@ -140,6 +150,13 @@ export function Workbench({ deck, currentUser, onBack, onSend, onCancel, onRever
               <div>
                 <h3 className="h5 mb-0">Conversation</h3>
                 <p className="text-body-secondary small mb-0">Your deck, one conversation at a time.</p>
+                {agentContext.data || displayModel ? <div className="d-flex flex-wrap align-items-center gap-2 mt-2">
+                  <span className="badge text-bg-light border">Model: {displayModel} · Managed by admin</span>
+                  <span className="badge text-bg-light border">Your usage: {formatUsageCost(agentContext.data?.usage?.mine)}</span>
+                  {agentContext.data?.usage?.deck ? <span className="badge text-bg-light border">Deck total: {formatUsageCost(agentContext.data.usage.deck)}</span> : null}
+                  {agentContext.data?.usage?.contributors ? <button className="btn btn-link btn-sm p-0" type="button" data-bs-toggle="offcanvas" data-bs-target="#deck-usage-drawer">Usage details</button> : null}
+                </div> : null}
+                {agentContext.isError ? <p className="text-danger small mb-0 mt-1">Model and usage information is unavailable.</p> : null}
               </div>
             </div>
             <div className="btn-toolbar gap-2">
@@ -210,7 +227,10 @@ export function Workbench({ deck, currentUser, onBack, onSend, onCancel, onRever
                 }
                 try {
 	                  await onSend(value, (event) => {
-	                    if (event.event === 'run') setCurrentRunId(event.data?.run?.id ?? '');
+	                    if (event.event === 'run') {
+	                      setCurrentRunId(event.data?.run?.id ?? '');
+	                      setActiveModel(event.data?.run?.model ?? '');
+	                    }
 	                    if (event.event === 'status') setStreamStatus(event.data?.status ?? '');
 	                    if (event.event === 'token') setStreamText((current) => `${current}${event.data?.token ?? ''}`);
 	                    if (event.event === 'thinking') setStreamThinking((current) => `${current}${event.data?.text ?? ''}`);
@@ -223,6 +243,8 @@ export function Workbench({ deck, currentUser, onBack, onSend, onCancel, onRever
                   setInstruction(value);
                   setSendError(error instanceof Error ? error.message : 'Instruction failed.');
 	                } finally {
+	                  await agentContext.refetch();
+	                  setActiveModel('');
 	                  setSending(false);
 	                  setStreamStatus('');
 	                  setStreamText('');
@@ -285,6 +307,24 @@ export function Workbench({ deck, currentUser, onBack, onSend, onCancel, onRever
           </div>
         </section>
       </div>
+      <aside className="offcanvas offcanvas-end w-100" tabIndex="-1" id="deck-layouts-drawer" aria-labelledby="deck-layouts-title">
+        <div className="offcanvas-header border-bottom">
+          <div>
+            <p className="page-eyebrow mb-1">{currentScaffold?.name || 'Deck template'}</p>
+            <h3 className="offcanvas-title h4 mb-0" id="deck-layouts-title">Template layouts</h3>
+          </div>
+          <button type="button" className="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+        </div>
+        <div className="offcanvas-body">
+          <div className="alert alert-light border d-flex align-items-start gap-2" role="note">
+            <Icon name="templates" size={20} className="text-primary mt-1" />
+            <span>These are the sample layouts from <strong>{currentScaffold?.name || deck.scaffoldKey || 'this deck’s template'}</strong>. Use them as a visual reference when you ask the agent to add or redesign a slide.</span>
+          </div>
+          {scaffoldsLoading
+            ? <div className="card"><div className="card-body text-body-secondary">Loading layouts...</div></div>
+            : <TemplateLayoutGallery layouts={currentScaffold?.layouts} templateName={currentScaffold?.name} columns="row-cols-1 row-cols-md-2 row-cols-xl-3" />}
+        </div>
+      </aside>
       <aside className="offcanvas offcanvas-end w-100" tabIndex="-1" id="deck-files-drawer" aria-labelledby="deck-files-title">
         <div className="offcanvas-header border-bottom">
           <h3 className="offcanvas-title h5" id="deck-files-title">Deck files</h3>
@@ -315,6 +355,43 @@ export function Workbench({ deck, currentUser, onBack, onSend, onCancel, onRever
           }}>{filesBusy ? 'Saving...' : 'Save'}</button>
         </div>
       </aside>
+      <aside className="offcanvas offcanvas-end" tabIndex="-1" id="deck-usage-drawer" aria-labelledby="deck-usage-title">
+        <div className="offcanvas-header border-bottom">
+          <div>
+            <p className="page-eyebrow mb-1">Agent usage</p>
+            <h3 className="offcanvas-title h5 mb-0" id="deck-usage-title">Deck cost</h3>
+          </div>
+          <button type="button" className="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+        </div>
+        <div className="offcanvas-body">
+          <dl className="row mb-4">
+            <dt className="col-6">Model</dt><dd className="col-6 text-end">{displayModel || 'Unavailable'}</dd>
+            <dt className="col-6">Your usage</dt><dd className="col-6 text-end">{formatUsageCost(agentContext.data?.usage?.mine)}</dd>
+            <dt className="col-6">Deck total</dt><dd className="col-6 text-end">{formatUsageCost(agentContext.data?.usage?.deck)}</dd>
+          </dl>
+          <h4 className="h6">Contributors</h4>
+          <div className="table-responsive">
+            <table className="table table-sm align-middle">
+              <thead><tr><th scope="col">Contributor</th><th scope="col" className="text-end">Runs</th><th scope="col" className="text-end">Cost</th></tr></thead>
+              <tbody>
+                {(agentContext.data?.usage?.contributors ?? []).map((contributor) => <tr key={`${contributor.actorType}:${contributor.actorId}`}>
+                  <td>{contributor.actorName}<span className="d-block small text-body-secondary">{contributor.actorType === 'share-visitor' ? 'Client edit' : 'Internal user'}</span></td>
+                  <td className="text-end">{contributor.runCount}</td>
+                  <td className="text-end">{formatUsageCost(contributor)}</td>
+                </tr>)}
+              </tbody>
+            </table>
+          </div>
+          {agentContext.data?.usage?.deck?.estimated ? <p className="small text-body-secondary mb-0">Some costs use provider estimates or catalog prices.</p> : null}
+          {agentContext.data?.usage?.deck && !agentContext.data.usage.deck.costComplete ? <p className="small text-warning mb-0">Some provider costs are unavailable. The shown amount is a minimum.</p> : null}
+        </div>
+      </aside>
     </section>
   );
+}
+
+function formatUsageCost(usage) {
+  if (!usage) return 'Unavailable';
+  const amount = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 6 }).format(usage.costUsd ?? 0);
+  return usage.costComplete ? amount : `${amount}+`;
 }

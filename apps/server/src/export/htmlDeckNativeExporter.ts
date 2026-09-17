@@ -115,6 +115,7 @@ export async function exportNativePptx(options: ExportNativePptxOptions): Promis
     const context = await browser.newContext({
       viewport: { width: SLIDE_WIDTH, height: SLIDE_HEIGHT },
       deviceScaleFactor: 2,
+      reducedMotion: 'reduce',
     });
     const page = await context.newPage();
     await page.goto(`http://127.0.0.1:${address.port}/`, { waitUntil: 'load' });

@@ -1,4 +1,4 @@
-import type { AppConfig, DeckRecord, ShareVisitorRecord, UserRecord } from "../core/types.js";
+import type { AgentRunUsage, AppConfig, DeckRecord, ShareVisitorRecord, UserRecord } from "../core/types.js";
 import { withDeckOperation } from '../core/operations.js';
 import { DeckStore } from "../decks/decks.js";
 import path from "node:path";
@@ -8,6 +8,7 @@ import { compactPiAgentHistory } from "../agent/piAgentRuntime.js";
 import { ChatService } from "../decks/chat.js";
 import { AgentRunService } from "../agent/agentRuns.js";
 import { promises as fs } from "node:fs";
+import { mergeAgentUsage } from '../agent/usage.js';
 
 import { optionalString, parseAgentThinkingLevel } from './validation.js';
 
@@ -46,8 +47,12 @@ export async function recordInstruction(
       deckId: id,
       model: runConfig.model,
       roleScope: runConfig.roleScope,
+      actorId: user.id,
+      actorName: user.name,
+      actorType: user.id.startsWith('share:') ? 'share-visitor' : 'user',
       controller,
     });
+    let recordedUsage: AgentRunUsage | undefined = mergeAgentUsage();
     const lifecycle = createAgentRunActor();
     lifecycle.start();
     transitionAgentRun(lifecycle, { type: 'START' });
@@ -75,6 +80,7 @@ export async function recordInstruction(
         onEvent: emitAgentEvent,
       });
       if (compaction) {
+        recordedUsage = mergeAgentUsage(recordedUsage, compaction.usage);
         await chat.appendCompaction(id, compaction.summary, compaction.coveredMessageCount);
         history = compaction.messages;
       }
@@ -88,6 +94,7 @@ export async function recordInstruction(
         thinkingLevel,
         onEvent: emitAgentEvent,
       });
+      recordedUsage = mergeAgentUsage(recordedUsage, result.usage);
       await chat.appendSessionMessages(id, result.sessionMessages ?? []);
       const changedFiles = result.changedFiles ?? [];
       if (changedFiles.length) {
@@ -100,7 +107,7 @@ export async function recordInstruction(
       const updatedDeck = changedFiles.length ? await applyAgentEditResult(decks, id, result, emit, run.id) : await decks.get(id);
       transitionAgentRun(lifecycle, { type: 'SUCCEEDED' });
       emitAgentEvent('status', { status: 'succeeded' });
-      await agentRuns.finish(run.id, 'done');
+      await agentRuns.finish(run.id, 'done', undefined, recordedUsage);
       const updated = await decks.get(id);
       return updated;
     } catch (error) {
@@ -108,10 +115,12 @@ export async function recordInstruction(
       const canceled = statusCode === 499 || controller.signal.aborted;
       const message = error instanceof Error ? error.message : 'Agent run failed';
       const failedMessages = error && typeof error === 'object' && 'failedSessionMessages' in error ? error.failedSessionMessages : undefined;
+      const failureUsage = error && typeof error === 'object' && 'agentUsage' in error ? error.agentUsage : undefined;
+      if (failureUsage && typeof failureUsage === 'object') recordedUsage = mergeAgentUsage(recordedUsage, failureUsage as AgentRunUsage);
       if (Array.isArray(failedMessages)) await chat.appendFailedSessionMessages(id, failedMessages, message);
       transitionAgentRun(lifecycle, canceled ? { type: 'CANCELED' } : { type: 'FAILED', error: message });
       emitAgentEvent('status', { status: canceled ? 'canceled' : 'failed', error: message });
-      await agentRuns.finish(run.id, canceled ? 'canceled' : 'error', message);
+      await agentRuns.finish(run.id, canceled ? 'canceled' : 'error', message, recordedUsage);
       throw error;
     } finally {
       lifecycle.stop();

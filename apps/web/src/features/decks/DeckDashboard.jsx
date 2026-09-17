@@ -3,6 +3,16 @@ import { startDashboardTour } from '../../tour.js';
 import { Icon } from '../../components/Icon.jsx';
 import { formatDate, formatExportStatus, exportStatusClass } from '../../lib/presentation.js';
 
+function DeckThumbnail({ deck }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [deck.thumbnailUrl]);
+  return <div className="ratio ratio-16x9 bg-body-tertiary border-bottom overflow-hidden">
+    {!failed && deck.thumbnailUrl
+      ? <img className="w-100 h-100 object-fit-cover" src={deck.thumbnailUrl} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />
+      : <span className="d-flex align-items-center justify-content-center text-body-secondary"><Icon name="presentation" size={40} /></span>}
+  </div>;
+}
+
 export function DeckDashboard({ decks, scaffolds, loading, onSelectDeck, onCreate, createRequest }) {
   const composer = useRef(null);
   const titleInput = useRef(null);
@@ -89,7 +99,7 @@ export function DeckDashboard({ decks, scaffolds, loading, onSelectDeck, onCreat
         {!loading && !decks.length ? <div className="card bg-body-tertiary border-0 text-center p-4 p-md-5"><div className="text-primary mb-3"><Icon name="presentation" size={40} /></div><h3 className="h4 mb-2">A new presentation starts here</h3><p className="text-body-secondary mb-4">Choose a template, then make it yours with the agent.</p><div><button className="btn btn-primary" type="button" onClick={openComposer}>Create your first deck</button></div></div>
         : !loading && !visible.length ? <div className="card text-center p-5"><h3 className="h5">No matching decks</h3><p className="text-body-secondary">Try another title or clear your filters.</p><div><button className="btn btn-outline-secondary" type="button" onClick={() => { setSearch(''); setFilter('all'); }}>Clear filters</button></div></div>
         : <div className="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-3">
-          {visible.map((deck) => <div className="col" key={deck.id}><article className="card h-100 deck-card"><div className="card-body p-4 d-flex flex-column">
+          {visible.map((deck) => <div className="col" key={deck.id}><article className="card h-100 deck-card overflow-hidden"><DeckThumbnail deck={deck} /><div className="card-body p-4 d-flex flex-column">
             <div className="d-flex align-items-center justify-content-between gap-2 mb-4"><span className="text-primary"><Icon name="presentation" size={24} /></span><span className={`badge ${deck.status === 'published' ? 'text-bg-success' : 'text-bg-light'}`}>{deck.status === 'published' ? 'Published' : 'Draft'}</span></div>
             <h3 className="h5 text-break mb-2"><button className="btn btn-link p-0 text-start text-body text-decoration-none stretched-link fw-semibold" type="button" onClick={() => onSelectDeck(deck.id)}>{deck.title}</button></h3>
             <p className="small text-body-secondary mb-3">Updated {formatDate(deck.updatedAt)}</p>

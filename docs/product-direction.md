@@ -99,7 +99,8 @@ the accepted client-share response design.
    every existing deck immediately.
 3. **Wire the loop (done 2026-07-11).** Agent prompts teach the runtime
    conventions; workbench preview reloads on file writes through the
-   `/api/decks/:id/runtime/events` SSE hub; the exporter screenshots the runtime
+   `/api/decks/:id/runtime/events` SSE hub; the deck library shows cached,
+   access-controlled PNG previews of each deck's first slide; the exporter screenshots the runtime
    directly (the `window.__deck` hook reveals all click steps and skips
    transitions); share links serve the runtime.
 4. **Ship v1 runtime cleanup (done 2026-07-12).** Removed PPTX import, the

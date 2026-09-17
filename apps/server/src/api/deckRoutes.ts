@@ -8,6 +8,7 @@ import { recordInstruction, targetedInstruction } from './instructions.js';
 import { sendSse } from './runtimeEvents.js';
 import { asObject, resolveCollaboratorUser, optionalString, optionalPositiveInt, requiredString } from './validation.js';
 import type { ApiServices } from './services.js';
+import { agentRunConfig } from '../agent/agent.js';
 
 export function registerDeckRoutes(services: ApiServices): void {
   const { config, decks, shares, collaborators, chat, agentRuns, auth, adminTools, runtimeEvents, router } = services;
@@ -17,6 +18,7 @@ export function registerDeckRoutes(services: ApiServices): void {
     const items = await Promise.all((await decksVisibleToUser(decks, collaborators, context.user)).map(async (deck) => ({
       ...deck,
       previewUrl: normalizeDraftDeckUrl(deck.id, deck.draftUrl),
+      thumbnailUrl: `/api/decks/${encodeURIComponent(deck.id)}/thumbnail?v=${encodeURIComponent(deck.updatedAt)}`,
       publishedUrl: normalizePublishedDeckUrl(deck.id, deck.publishUrl),
       shares: (await shares.sharesForDeck(deck.id)).map(formatShare),
     })));
@@ -29,9 +31,33 @@ export function registerDeckRoutes(services: ApiServices): void {
   });
 
   router.add('GET', '/api/scaffolds/:key/thumbnail', async (req, res) => {
-    await auth.requireUser(req);
+    const context = await auth.requireUser(req);
+    await decks.assertScaffoldAvailable(req.params.key, context.user.role);
     const file = await decks.scaffoldThumbnail(req.params.key);
     res.setHeader('cache-control', 'public, max-age=300');
+    await sendInlineFile(res, file);
+  });
+
+  router.add('GET', '/api/scaffolds/:key/layouts/:slide/thumbnail', async (req, res) => {
+    const context = await auth.requireUser(req);
+    await decks.assertScaffoldAvailable(req.params.key, context.user.role);
+    const file = await decks.scaffoldLayoutThumbnail(req.params.key, Number(req.params.slide));
+    res.setHeader('cache-control', 'public, max-age=300');
+    await sendInlineFile(res, file);
+  });
+
+  router.add('GET', '/api/decks/:id/thumbnail', async (req, res) => {
+    const context = await auth.requireUser(req);
+    await requireDeckAccess(decks, collaborators, req.params.id, context.user, 'view');
+    const file = await decks.deckThumbnail(req.params.id);
+    const etag = `"${path.basename(file, '.png')}"`;
+    res.setHeader('cache-control', 'private, no-cache');
+    res.setHeader('etag', etag);
+    if (req.headers['if-none-match'] === etag) {
+      res.writeHead(304);
+      res.end();
+      return;
+    }
     await sendInlineFile(res, file);
   });
 
@@ -53,6 +79,20 @@ export function registerDeckRoutes(services: ApiServices): void {
     await requireDeckAccess(decks, collaborators, req.params.id, context.user, 'view');
     const deck = await decks.get(req.params.id);
     sendJson(res, 200, await formatDeck(deck, await shares.sharesForDeck(req.params.id), chat, decks));
+  });
+
+  router.add('GET', '/api/decks/:id/agent-context', async (req, res) => {
+    const context = await auth.requireUser(req);
+    await requireDeckAccess(decks, collaborators, req.params.id, context.user, 'edit');
+    const deck = await decks.get(req.params.id);
+    const runConfig = agentRunConfig(config, context.user, deck);
+    const includeDeck = context.user.role === 'admin' || deck.meta.ownerUserId === context.user.id;
+    sendJson(res, 200, {
+      model: runConfig.model,
+      roleScope: runConfig.roleScope,
+      managedByAdmin: true,
+      usage: await agentRuns.summarize(deck.meta.id, context.user.id, includeDeck),
+    });
   });
 
   router.add('PUT', '/api/decks/:id', async (req, res) => {
@@ -157,6 +197,7 @@ export function registerDeckRoutes(services: ApiServices): void {
     }
     await fs.writeFile(path.join(assetsDir, finalName), data, { flag: 'wx' });
     const relativePath = `assets/${finalName}`;
+    await decks.updateMeta(req.params.id, {});
     runtimeEvents.emit(req.params.id, [relativePath]);
     sendJson(res, 201, { path: relativePath });
   });
@@ -231,7 +272,8 @@ export function registerDeckRoutes(services: ApiServices): void {
   router.add('GET', '/api/decks/:id/runs', async (req, res) => {
     const context = await auth.requireUser(req);
     await requireDeckAccess(decks, collaborators, req.params.id, context.user, 'view');
-    sendJson(res, 200, { runs: await agentRuns.list(req.params.id) });
+    const runs = (await agentRuns.list(req.params.id)).map(({ actorId: _actorId, actorName: _actorName, actorType: _actorType, usage: _usage, ...run }) => run);
+    sendJson(res, 200, { runs });
   });
 
   router.add('POST', '/api/decks/:id/runs/:runId/cancel', async (req, res) => {

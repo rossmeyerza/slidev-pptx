@@ -25,7 +25,8 @@ This repository includes:
 - Node HTTP server in `apps/server`, with domain code under
   `src/{agent,api,auth,core,db,decks,export}`
 - static HTML deck runtime in `runtime/`
-- HTML scaffolds in `themes/custom-html` and `themes/commercial-html`
+- HTML scaffolds in `themes/custom-html`, `themes/commercial-html`, and
+  `themes/wpp-enterprise-solutions`
 - local JSON/file state under `.data`
 
 Each new deck has an independent Git repository. Successful agent runs commit
@@ -105,11 +106,13 @@ with keyboard navigation, a slide-index overlay, hash routing, and SSE
 auto-reload. They are served through the authenticated `/runtime/:deckId/#/1`
 route with no rendering-time build and no dev server. Optional managed Tailwind
 compilation runs during agent authoring and saves static CSS in `theme.css`.
-Two scaffolds ship in `themes/`:
-`custom-html` (clean starter) and `commercial-html` (branded: TCCC Unity
-fonts, partner logo cover, stat cards); `commercial-html` is the default for
-new decks. Any scaffold containing a `deck.json` is treated as an HTML-runtime
-scaffold. See `docs/deck-authoring.md` for the authoring conventions.
+Three scaffolds ship in `themes/`: `custom-html` (clean starter),
+`commercial-html` (branded: TCCC Unity fonts, partner logo cover, stat cards),
+and `wpp-enterprise-solutions` (WPP typography, WPP Enterprise Solutions
+branding, orange signal colours, and editorial layouts). `commercial-html` is
+the default for new decks. Any scaffold containing a `deck.json` is treated as
+an HTML-runtime scaffold. See `docs/deck-authoring.md` for the authoring
+conventions.
 
 User-uploaded reference files are stored separately under each deck's
 `uploads/` folder. They are visible in the workbench file drawer and are
