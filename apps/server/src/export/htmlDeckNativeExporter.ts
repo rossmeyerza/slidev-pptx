@@ -31,6 +31,7 @@ interface NativeBox {
 
 interface NativeRectNode {
   type: 'rect';
+  shape: 'rect' | 'roundRect' | 'ellipse' | 'line';
   box: NativeBox;
   bg: string | null;
   border: { w: number; color: string } | null;
@@ -183,8 +184,10 @@ export async function exportNativePptx(options: ExportNativePptxOptions): Promis
           const borderWidth = parseFloat(style.borderTopWidth) || 0;
           const backgroundImage = Boolean(style.backgroundImage && style.backgroundImage !== 'none');
           if ((background && background !== 'rgba(0, 0, 0, 0)' && background !== 'transparent') || borderWidth > 0 || backgroundImage) {
+            const deckShape = element.getAttribute('data-deck-shape');
             nodes.push({
               type: 'rect',
+              shape: deckShape === 'ellipse' ? 'ellipse' : deckShape === 'rounded rectangle' ? 'roundRect' : deckShape === 'line' ? 'line' : 'rect',
               box,
               bg: background !== 'rgba(0, 0, 0, 0)' && background !== 'transparent' ? background : null,
               border: borderWidth > 0 ? { w: borderWidth, color: style.borderTopColor } : null,
@@ -234,11 +237,19 @@ export async function exportNativePptx(options: ExportNativePptxOptions): Promis
           const fill = rgbToHex(node.bg);
           const line = node.border ? { color: rgbToHex(node.border.color) || '000000', width: node.border.w * 0.75 } : undefined;
           if (!fill && !line) continue;
-          slide.addShape('rect', {
-            ...position,
-            fill: fill ? { color: fill } : { type: 'none' },
-            line: line || { type: 'none' },
-          });
+          if (node.shape === 'line') {
+            slide.addShape('line', {
+              ...position,
+              h: 0,
+              line: { color: fill || line?.color || '000000', width: Math.max(1, node.box.h * 0.75) },
+            });
+          } else {
+            slide.addShape(node.shape, {
+              ...position,
+              fill: fill ? { color: fill } : { type: 'none' },
+              line: line || { type: 'none' },
+            });
+          }
           counts.rects += 1;
         } else if (node.type === 'image') {
           try {

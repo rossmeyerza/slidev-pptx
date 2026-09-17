@@ -39,6 +39,10 @@ rendered appearance. Native PPTX is an optional, lossy editable format.
   intentionally lossy. Do not hand-parse HTML or CSS to compute layout.
 - **Collaboration v1** = collaborators, edit locks, share links. Real-time CRDT
   co-editing is deliberately out of scope.
+- **Visual editing uses the HTML source.** The workbench can select, move,
+  resize, style, add, and remove simple slide elements. It does not create a
+  second canvas or JSON document model. A first drag converts a flow-layout
+  element to fixed slide coordinates after the pointer is released.
 - **Auth**: compatibility magic-link auth is the active path; the better-auth
   migration is parked, mounted only for Postgres deployments.
 

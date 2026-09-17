@@ -5,6 +5,7 @@ import { startWorkbenchTour } from "../../tour.js";
 import { getDeckAgentContext, getDeckFile, saveDeckFile, queryKeys, startLivePreview } from "../../api.js";
 import { useDeckFiles } from './useDeckFiles.js';
 const CodeEditor = lazy(() => import('../../components/CodeEditor.jsx'));
+const VisualEditor = lazy(() => import('./VisualEditor.jsx').then((module) => ({ default: module.VisualEditor })));
 import { ConversationMessage, ToolAccordion } from './ConversationMessage.jsx';
 
 import { Icon } from '../../components/Icon.jsx';
@@ -43,6 +44,7 @@ export function Workbench({ deck, currentUser, scaffolds = [], scaffoldsLoading 
   const [sending, setSending] = useState(false);
   const [previewReload, setPreviewReload] = useState(0);
   const [targetCurrentSlide, setTargetCurrentSlide] = useState(false);
+  const [visualEditing, setVisualEditing] = useState(false);
   const { files, setFiles, selectedFile, setSelectedFile, fileContent, setFileContent, filesBusy, setFilesBusy, fileStatus, setFileStatus, openFiles } = useDeckFiles(deck?.id);
   const fileInputRef = useRef(null);
   const previewIframeRef = useRef(null);
@@ -135,10 +137,12 @@ export function Workbench({ deck, currentUser, scaffolds = [], scaffoldsLoading 
               <span className={`badge ${previewStatusClass(previewStatus)}`}>{formatPreviewStatus(previewStatus)}</span>
             </div>
             <div className="btn-toolbar gap-2">
+              <button className={`btn btn-sm ${visualEditing ? 'btn-primary' : 'btn-outline-secondary'}`} type="button" disabled={lockedByOther || sending} aria-pressed={visualEditing} onClick={() => setVisualEditing((value) => !value)}>{visualEditing ? 'Finish visual edit' : 'Visual edit'}</button>
               <button className="btn btn-outline-secondary btn-sm" type="button" disabled={livePreview.isFetching} onClick={() => livePreview.refetch()}>Refresh preview</button>
-              <button className="btn btn-outline-secondary btn-sm" type="button" onClick={() => setPreviewReload((value) => value + 1)}>Reload frame</button>
+              <button className="btn btn-outline-secondary btn-sm" type="button" disabled={visualEditing} title={visualEditing ? 'Finish visual editing before reloading the frame.' : undefined} onClick={() => setPreviewReload((value) => value + 1)}>Reload frame</button>
             </div>
           </div>
+          {visualEditing ? <Suspense fallback={<div className="border-bottom p-2 small text-body-secondary">Loading visual editor…</div>}><VisualEditor deckId={deck.id} iframeRef={previewIframeRef} enabled={visualEditing} disabled={lockedByOther || sending} /></Suspense> : null}
           <div className="d-flex flex-grow-1 align-items-center overflow-hidden bg-body-tertiary">
             <PreviewFrame src={previewUrl} workbench reloadToken={previewReload} iframeRef={previewIframeRef} />
           </div>

@@ -51,6 +51,10 @@ or include `.git` in deck content. See [Deck history](deck-history.md).
   `<body>` wrappers, no `<script>` tags, no external CDN references.
 - `data-title` feeds the slide overview and goto search; keep it short.
 - Reference assets with relative paths (`assets/…`).
+- Preserve `data-deck-id` attributes. The visual editor uses these identifiers
+  to find an element after a preview reload.
+- Preserve `data-deck-shape` attributes. Supported values are `text box`,
+  `rectangle`, `rounded rectangle`, `ellipse`, and `line`.
 
 ## Charts
 
