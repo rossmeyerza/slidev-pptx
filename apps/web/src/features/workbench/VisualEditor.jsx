@@ -100,6 +100,11 @@ function numericStyle(element, name, fallback = 0) {
   return Number.isFinite(value) ? value : fallback;
 }
 
+function computedZIndex(element) {
+  const value = Number.parseInt(element.ownerDocument.defaultView?.getComputedStyle(element).zIndex ?? '', 10);
+  return Number.isFinite(value) ? value : 0;
+}
+
 function colorToHex(value, fallback) {
   if (/^#[0-9a-f]{6}$/i.test(value)) return value;
   const match = value.match(/^rgba?\(([^)]+)\)$/i);
@@ -565,8 +570,8 @@ export function VisualEditor({ deckId, iframeRef, enabled, disabled = false }) {
     if (selected.length !== 1) return;
     const element = selected[0];
     const siblings = Array.from(element.parentElement?.children ?? []);
-    const values = siblings.map((item) => numericStyle(item, 'z-index')).filter(Number.isFinite);
-    const next = direction > 0 ? Math.max(0, ...values) + 1 : Math.min(0, ...values) - 1;
+    const values = siblings.map(computedZIndex);
+    const next = direction > 0 ? Math.max(0, ...values) + 1 : 0;
     applyStyle({ 'z-index': String(next) }, direction > 0 ? 'Brought element forward.' : 'Sent element backward.');
   }, [applyStyle, selected]);
 
