@@ -945,13 +945,101 @@ h1, h2, h3, h4, h5, h6,
 .visual-editor-status {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 0.45rem;
-  min-height: 1.75rem;
+  min-height: 2rem;
   padding: 0.3rem 0.8rem;
   border-top: 1px solid var(--editor-border);
   color: var(--editor-muted);
   background: #12171c;
   font-size: 0.68rem;
+}
+
+.visual-editor-status-message,
+.visual-editor-session-tools,
+.visual-editor-font-field {
+  display: flex;
+  align-items: center;
+}
+
+.visual-editor-status-message {
+  min-width: 0;
+  gap: 0.45rem;
+}
+
+.visual-editor-status-message > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.visual-editor-session-tools {
+  flex: 0 0 auto;
+  gap: 0.25rem;
+}
+
+.visual-editor-font-field {
+  gap: 0.4rem;
+  margin: 0;
+  color: var(--editor-muted);
+  font-size: 0.625rem;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.visual-editor-font-field select {
+  width: 8.5rem;
+  height: 1.45rem;
+  padding: 0 1.6rem 0 0.45rem;
+  border: 1px solid var(--editor-border);
+  border-radius: 0.35rem;
+  color: var(--editor-text);
+  background-color: var(--editor-surface-raised);
+  font: 500 0.68rem/1 var(--app-font-body);
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.visual-editor-font-field select:focus-visible,
+.visual-editor-history-button:focus-visible {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: 1px;
+}
+
+.visual-editor-font-field select:disabled {
+  opacity: 0.4;
+}
+
+.visual-editor-session-divider {
+  width: 1px;
+  height: 1rem;
+  margin: 0 0.15rem;
+  background: var(--editor-border);
+}
+
+.visual-editor-history-button {
+  appearance: none;
+  display: inline-grid;
+  width: 1.55rem;
+  height: 1.55rem;
+  padding: 0;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 0.35rem;
+  color: var(--editor-text);
+  background: transparent;
+}
+
+.visual-editor-history-button:hover:not(:disabled) {
+  border-color: var(--editor-border);
+  color: #fff;
+  background: var(--editor-hover);
+}
+
+.visual-editor-history-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.3;
 }
 
 .visual-editor-status-dot {
@@ -964,6 +1052,17 @@ h1, h2, h3, h4, h5, h6,
 .visual-editor-status-dot.is-busy {
   background: var(--accent-bright);
   animation: status-pulse 1.1s ease-in-out infinite;
+}
+
+@media (max-width: 720px) {
+  .visual-editor-status {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .visual-editor-session-tools {
+    justify-content: flex-end;
+  }
 }
 
 /* soft badges: status color without the shouting */

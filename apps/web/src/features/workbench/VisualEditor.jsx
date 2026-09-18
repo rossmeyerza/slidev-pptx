@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Moveable from 'react-moveable';
 import Selecto from 'react-selecto';
 import {
+  ArrowClockwiseIcon,
+  ArrowCounterClockwiseIcon,
   ArrowDownIcon,
   ArrowUpIcon,
   CircleIcon,
@@ -150,6 +152,34 @@ function selectedLabel(elements) {
   return `${name.charAt(0).toUpperCase()}${name.slice(1)} selected`;
 }
 
+function fontName(value) {
+  return value.split(',')[0]?.trim().replace(/^['"]|['"]$/g, '') || value;
+}
+
+function themeFontOptions(content) {
+  const options = [];
+  const seen = new Set();
+  const add = (value) => {
+    const normalized = value.trim().replace(/\s*!important\s*$/i, '');
+    const label = fontName(normalized);
+    const key = label.toLowerCase();
+    if (!normalized || !label || seen.has(key)) return;
+    seen.add(key);
+    options.push({ label, value: normalized });
+  };
+
+  for (const match of content.matchAll(/--font-(?:heading|body)\s*:\s*([^;}]+)/gi)) add(match[1]);
+  for (const match of content.matchAll(/@font-face\s*{([^}]*)}/gi)) {
+    const family = match[1].match(/font-family\s*:\s*([^;}]+)/i)?.[1];
+    if (family) add(family);
+  }
+  return options;
+}
+
+function textElements(elements) {
+  return elements.filter((element) => !element.matches(TEXT_EXCLUDED_SELECTOR) && element.getAttribute('data-deck-shape') !== 'line' && Boolean(element.textContent?.trim()));
+}
+
 function ToolButton({ label, title, icon: ToolIcon, disabled, onClick }) {
   return <button className="visual-editor-tool" type="button" title={title} aria-label={title} disabled={disabled} onClick={onClick}>
     <ToolIcon size={22} weight="regular" aria-hidden="true" />
@@ -173,13 +203,29 @@ export function VisualEditor({ deckId, iframeRef, enabled, disabled = false }) {
   const [fontSize, setFontSize] = useState('24');
   const [outlineColor, setOutlineColor] = useState('#18202f');
   const [outlineWidth, setOutlineWidth] = useState('2');
+  const [fontOptions, setFontOptions] = useState([]);
+  const [fontFamily, setFontFamily] = useState('');
+  const [, setHistoryVersion] = useState(0);
   const saveQueue = useRef(Promise.resolve());
   const currentSlideNumber = useRef(0);
+  const undoStack = useRef([]);
+  const redoStack = useRef([]);
 
   const frame = iframeRef.current;
   const doc = enabled ? frame?.contentDocument ?? null : null;
   const slide = enabled ? activeSlide(frame) : null;
   const candidates = useMemo(() => editableElements(slide), [slide, documentVersion]);
+  const selectedText = useMemo(() => textElements(selected), [selected]);
+
+  useEffect(() => {
+    let cancelled = false;
+    getDeckFile(deckId, 'theme.css').then((response) => {
+      if (!cancelled) setFontOptions(themeFontOptions(response.content));
+    }).catch(() => {
+      if (!cancelled) setFontOptions([]);
+    });
+    return () => { cancelled = true; };
+  }, [deckId]);
 
   const refreshSelection = useCallback((ids, retries = 10) => {
     const nextSlide = activeSlide(iframeRef.current);
@@ -216,7 +262,14 @@ export function VisualEditor({ deckId, iframeRef, enabled, disabled = false }) {
       const source = await currentSlideSource();
       const root = slideRootFromSource(source.content);
       await edit(root);
-      await saveDeckFile(deckId, source.path, serializeSlide(root));
+      const nextContent = serializeSlide(root);
+      await saveDeckFile(deckId, source.path, nextContent);
+      if (nextContent !== source.content) {
+        undoStack.current.push({ path: source.path, before: source.content, after: nextContent });
+        if (undoStack.current.length > 50) undoStack.current.shift();
+        redoStack.current = [];
+        setHistoryVersion((value) => value + 1);
+      }
       setStatus(`${summary}.`);
       if (restoreIds.length) {
         window.setTimeout(() => refreshSelection(restoreIds), 250);
@@ -350,7 +403,10 @@ export function VisualEditor({ deckId, iframeRef, enabled, disabled = false }) {
   }, [beginTextEdit, disabled, enabled, iframeRef]);
 
   useEffect(() => {
-    if (selected.length !== 1) return;
+    if (selected.length !== 1) {
+      setFontFamily('');
+      return;
+    }
     const element = selected[0];
     const style = element.ownerDocument.defaultView?.getComputedStyle(element);
     if (!style) return;
@@ -360,7 +416,9 @@ export function VisualEditor({ deckId, iframeRef, enabled, disabled = false }) {
     const isLine = element.getAttribute('data-deck-shape') === 'line';
     setOutlineColor(colorToHex(isLine ? style.backgroundColor : style.borderTopColor, '#18202f'));
     setOutlineWidth(String(Math.round(Number.parseFloat(isLine ? style.height : style.borderTopWidth) || 0)));
-  }, [selected]);
+    const currentFont = fontName(style.fontFamily).toLowerCase();
+    setFontFamily(fontOptions.find((option) => fontName(option.value).toLowerCase() === currentFont)?.value ?? '');
+  }, [fontOptions, selected]);
 
   const addShape = useCallback((kind) => {
     if (disabled) return;
@@ -454,6 +512,54 @@ export function VisualEditor({ deckId, iframeRef, enabled, disabled = false }) {
     persistElements(selected, ['height', 'border-width', 'border-style']).catch(() => undefined);
     setStatus('Changed outline width.');
   }, [disabled, persistElements, selected]);
+
+  const applyFontFamily = useCallback((value) => {
+    setFontFamily(value);
+    if (disabled || !value || !selectedText.length) return;
+    selectedText.forEach((element) => element.style.setProperty('font-family', value));
+    persistElements(selectedText, ['font-family']).catch(() => undefined);
+    setStatus(`Changed font to ${fontName(value)}.`);
+  }, [disabled, persistElements, selectedText]);
+
+  const restoreVisualHistory = useCallback((direction) => {
+    if (disabled) return;
+    const sourceStack = direction === 'undo' ? undoStack : redoStack;
+    const targetStack = direction === 'undo' ? redoStack : undoStack;
+    if (!sourceStack.current.length) return;
+    const label = direction === 'undo' ? 'Undoing visual change' : 'Redoing visual change';
+    setBusy(true);
+    setStatus(`${label}…`);
+    const task = saveQueue.current.then(async () => {
+      const entry = sourceStack.current.at(-1);
+      if (!entry) return;
+      await saveDeckFile(deckId, entry.path, direction === 'undo' ? entry.before : entry.after);
+      sourceStack.current.pop();
+      targetStack.current.push(entry);
+      setSelected([]);
+      setDocumentVersion((value) => value + 1);
+      setHistoryVersion((value) => value + 1);
+      setStatus(direction === 'undo' ? 'Undid visual change.' : 'Redid visual change.');
+    });
+    saveQueue.current = task.catch(() => undefined);
+    task.catch((error) => setStatus(error instanceof Error ? error.message : 'The history change failed.')).finally(() => setBusy(false));
+  }, [deckId, disabled]);
+
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const handleHistoryKey = (event) => {
+      if (!(event.ctrlKey || event.metaKey) || !['z', 'y'].includes(event.key.toLowerCase())) return;
+      if (event.target?.closest?.('input, select, textarea, [contenteditable]')) return;
+      event.preventDefault();
+      restoreVisualHistory(event.key.toLowerCase() === 'y' || event.shiftKey ? 'redo' : 'undo');
+    };
+    const frameDocument = iframeRef.current?.contentDocument;
+    window.addEventListener('keydown', handleHistoryKey);
+    frameDocument?.addEventListener('keydown', handleHistoryKey);
+    return () => {
+      window.removeEventListener('keydown', handleHistoryKey);
+      frameDocument?.removeEventListener('keydown', handleHistoryKey);
+    };
+  }, [enabled, iframeRef, restoreVisualHistory]);
 
   const changeLayer = useCallback((direction) => {
     if (selected.length !== 1) return;
@@ -603,9 +709,23 @@ export function VisualEditor({ deckId, iframeRef, enabled, disabled = false }) {
           </div>
         </div>
       </div>
-      <div className="visual-editor-status" role="status">
-        <span className={`visual-editor-status-dot${busy ? ' is-busy' : ''}`} />
-        {status || 'Click an element to select it. Double-click text to edit it. Drag on empty space to select more than one element.'}
+      <div className="visual-editor-status">
+        <div className="visual-editor-status-message" role="status">
+          <span className={`visual-editor-status-dot${busy ? ' is-busy' : ''}`} />
+          <span>{status || 'Click an element to select it. Double-click text to edit it. Drag on empty space to select more than one element.'}</span>
+        </div>
+        <div className="visual-editor-session-tools">
+          <label className="visual-editor-font-field">
+            <span>Font</span>
+            <select value={fontFamily} aria-label="Font family" disabled={disabled || busy || !selectedText.length || !fontOptions.length} onChange={(event) => applyFontFamily(event.target.value)}>
+              <option value="">Theme font</option>
+              {fontOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+          </label>
+          <span className="visual-editor-session-divider" />
+          <button className="visual-editor-history-button" type="button" title="Undo visual change (Ctrl+Z)" aria-label="Undo visual change" disabled={disabled || busy || !undoStack.current.length} onClick={() => restoreVisualHistory('undo')}><ArrowCounterClockwiseIcon size={16} aria-hidden="true" /></button>
+          <button className="visual-editor-history-button" type="button" title="Redo visual change (Ctrl+Shift+Z)" aria-label="Redo visual change" disabled={disabled || busy || !redoStack.current.length} onClick={() => restoreVisualHistory('redo')}><ArrowClockwiseIcon size={16} aria-hidden="true" /></button>
+        </div>
       </div>
     </div>
     {portal}
