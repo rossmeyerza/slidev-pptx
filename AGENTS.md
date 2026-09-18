@@ -25,7 +25,9 @@
 - Use TypeScript on the server.
 - npm is the package manager (no pnpm).
 - All deck edits run through the pi-agent-core runtime (path-jailed filesystem tools); the LLM edits deck files directly.
-- DeckHand owns per-deck Git history. Create an initial content commit for new decks. Commit successful agent changes under the requesting user's identity. Keep `.git` outside agent writes, templates, shares, and exports. See `docs/deck-history.md`.
+- DeckHand owns per-deck Git history. Create an initial content commit for new decks. Commit successful agent changes under the requesting user's identity. Attribute app content changes made outside an agent run to the authenticated user, not to the DeckHand system identity.
+- Treat a visual editing session as one history version. Defer its individual file and asset commits. When the user selects **Done editing** or leaves through **Back to deck**, wait for pending visual saves and uploads, then create one user-attributed checkpoint. Do not create a version when content did not change.
+- Keep `.git` outside agent writes, templates, shares, and exports. See `docs/deck-history.md`.
 - Keep server source organized by domain under `apps/server/src`:
   - `agent`
   - `api`
