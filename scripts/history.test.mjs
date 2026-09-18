@@ -114,11 +114,11 @@ test('shared edits use the captured visitor identity, not the owner', async (t) 
   assert.match(await git(root, 'log', '-1', '--format=%B'), /DeckHand-User-Id: share:visitor-123/);
 });
 
-test('duplicates start fresh history and external changes get a separate system checkpoint', async (t) => {
+test('duplicates start fresh history and external changes use the supplied user identity', async (t) => {
   const { root, decks, deck } = await fixture(t);
   await fs.appendFile(path.join(root, 'theme.css'), '\n/* manual change */');
-  await prepareDeckHistory(root);
-  assert.equal(await git(root, 'log', '-1', '--format=%an'), 'DeckHand');
+  await prepareDeckHistory(root, bob);
+  assert.equal(await git(root, 'log', '-1', '--format=%an'), 'Bob Example');
   assert.match(await git(root, 'log', '-1', '--format=%B'), /DeckHand-Change: external/);
   const copy = await decks.duplicate(deck.meta.id, bob.id, bob);
   const copyRoot = decks.deckPath(copy.meta.id);

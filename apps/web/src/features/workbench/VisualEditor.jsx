@@ -1,6 +1,6 @@
 // @ts-check
 import { createPortal } from 'react-dom';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import Moveable from 'react-moveable';
 import Selecto from 'react-selecto';
 import {
@@ -17,7 +17,7 @@ import {
   TextTIcon,
   TrashIcon,
 } from '@phosphor-icons/react';
-import { getDeckFile, saveDeckFile, uploadDeckAsset } from '../../api.js';
+import { checkpointVisualEdits, getDeckFile, saveDeckFile, uploadDeckAsset } from '../../api.js';
 
 const ATOMIC_SELECTOR = 'deck-chart, deck-diagram, deck-icon, svg';
 const TEXT_EXCLUDED_SELECTOR = 'img, svg, deck-chart, deck-diagram, deck-icon, video, audio';
@@ -247,7 +247,7 @@ function ActionButton({ label, icon: ActionIcon, danger = false, disabled, onCli
   </button>;
 }
 
-export function VisualEditor({ deckId, iframeRef, enabled, disabled = false }) {
+export const VisualEditor = forwardRef(function VisualEditor({ deckId, iframeRef, enabled, disabled = false }, ref) {
   const [documentVersion, setDocumentVersion] = useState(0);
   const [selected, setSelected] = useState([]);
   const [status, setStatus] = useState('');
@@ -264,6 +264,7 @@ export function VisualEditor({ deckId, iframeRef, enabled, disabled = false }) {
   const currentSlideNumber = useRef(0);
   const undoStack = useRef([]);
   const redoStack = useRef([]);
+  const pendingOperations = useRef(new Set());
   const mediaInput = useRef(null);
 
   const frame = iframeRef.current;
@@ -318,7 +319,7 @@ export function VisualEditor({ deckId, iframeRef, enabled, disabled = false }) {
       const root = slideRootFromSource(source.content);
       await edit(root);
       const nextContent = serializeSlide(root);
-      await saveDeckFile(deckId, source.path, nextContent);
+      await saveDeckFile(deckId, source.path, nextContent, { deferHistory: true });
       if (nextContent !== source.content) {
         undoStack.current.push({ path: source.path, before: source.content, after: nextContent });
         if (undoStack.current.length > 50) undoStack.current.shift();
@@ -515,9 +516,9 @@ export function VisualEditor({ deckId, iframeRef, enabled, disabled = false }) {
     }
     setBusy(true);
     setStatus(`Uploading ${kind}…`);
-    try {
+    const operation = (async () => {
       const dimensions = fittedMediaDimensions(await readMediaDimensions(file, kind));
-      const uploaded = await uploadDeckAsset(deckId, file);
+      const uploaded = await uploadDeckAsset(deckId, file, { deferHistory: true });
       const id = crypto.randomUUID();
       await queueSourceEdit(`Added ${kind}`, (root) => {
         const element = root.ownerDocument.createElement(kind === 'image' ? 'img' : 'video');
@@ -546,9 +547,14 @@ export function VisualEditor({ deckId, iframeRef, enabled, disabled = false }) {
         });
         root.appendChild(element);
       }, [id]);
+    })();
+    pendingOperations.current.add(operation);
+    try {
+      await operation;
     } catch (error) {
       setStatus(error instanceof Error ? error.message : 'The media upload failed.');
     } finally {
+      pendingOperations.current.delete(operation);
       setBusy(false);
     }
   }, [deckId, disabled, queueSourceEdit]);
@@ -634,7 +640,7 @@ export function VisualEditor({ deckId, iframeRef, enabled, disabled = false }) {
     const task = saveQueue.current.then(async () => {
       const entry = sourceStack.current.at(-1);
       if (!entry) return;
-      await saveDeckFile(deckId, entry.path, direction === 'undo' ? entry.before : entry.after);
+      await saveDeckFile(deckId, entry.path, direction === 'undo' ? entry.before : entry.after, { deferHistory: true });
       sourceStack.current.pop();
       targetStack.current.push(entry);
       setSelected([]);
@@ -645,6 +651,15 @@ export function VisualEditor({ deckId, iframeRef, enabled, disabled = false }) {
     saveQueue.current = task.catch(() => undefined);
     task.catch((error) => setStatus(error instanceof Error ? error.message : 'The history change failed.')).finally(() => setBusy(false));
   }, [deckId, disabled]);
+
+  useImperativeHandle(ref, () => ({
+    async finish() {
+      iframeRef.current?.contentDocument?.activeElement?.blur?.();
+      await Promise.allSettled([...pendingOperations.current]);
+      await saveQueue.current;
+      return checkpointVisualEdits(deckId);
+    },
+  }), [deckId, iframeRef]);
 
   useEffect(() => {
     if (!enabled) return undefined;
@@ -838,4 +853,4 @@ export function VisualEditor({ deckId, iframeRef, enabled, disabled = false }) {
     </div>
     {portal}
   </>;
-}
+});

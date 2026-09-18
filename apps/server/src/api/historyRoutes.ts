@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { contentType, sendJson } from '../core/http.js';
-import { listDeckHistory, readHistoryFile, readHistoryContent, restoreDeckHistory, assertHistoryVersion } from '../decks/history.js';
+import { listDeckHistory, readHistoryFile, readHistoryContent, restoreDeckHistory, assertHistoryVersion, commitDeckHistory } from '../decks/history.js';
 import { canAccessDeck, requireDeckAccess } from './access.js';
 import { asObject, requiredString, optionalString } from './validation.js';
 import { isAllowedRuntimeAsset, RUNTIME_SHELL_FILES } from './runtimeFiles.js';
@@ -21,6 +21,14 @@ export function registerHistoryRoutes({ router, auth, decks, collaborators, runt
       canEdit: await canAccessDeck(decks, collaborators, req.params.id, user, 'edit'),
       lockedByOther: Boolean(deck.meta.activeEditorUserId && deck.meta.activeEditorUserId !== user.id),
     });
+  });
+
+  router.add('POST', '/api/decks/:id/history/checkpoint', async (req, res) => {
+    const { user } = await auth.requireUser(req);
+    await requireDeckAccess(decks, collaborators, req.params.id, user, 'edit');
+    await decks.requireEditLock(req.params.id, user.id);
+    const sha = await commitDeckHistory(decks.deckPath(req.params.id), user, 'Visual edits', { kind: 'external' });
+    sendJson(res, 200, { committed: Boolean(sha), sha });
   });
 
   router.add('GET', '/api/decks/:id/history/:sha/preview/*file', async (req, res) => {

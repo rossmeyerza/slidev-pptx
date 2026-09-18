@@ -276,7 +276,7 @@ export async function runPiAgentDeckEdit(
 ): Promise<PiAgentEditResult> {
   return withDeckOperation(deckRoot, async () => {
     options.signal?.throwIfAborted();
-    await prepareDeckHistory(deckRoot);
+    await prepareDeckHistory(deckRoot, user);
     const runConfig = agentRunConfig(config, user, deck);
     const resolvedModel = await loadProviderModel(runConfig.model, runConfig.baseUrl, agentApiKey(config));
     const model = resolvedModel.model;

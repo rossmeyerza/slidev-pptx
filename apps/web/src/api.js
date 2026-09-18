@@ -29,6 +29,7 @@ export const queryKeys = {
 };
 
 export const getDeckHistory = (id, offset = 0) => api(`/api/decks/${encodeURIComponent(id)}/history?offset=${offset}`);
+export const checkpointVisualEdits = (id) => api(`/api/decks/${encodeURIComponent(id)}/history/checkpoint`, { method: 'POST', body: JSON.stringify({}) });
 export const restoreDeckVersion = async (id, sha, revision) => normalizeDeck(await api(`/api/decks/${encodeURIComponent(id)}/history/${sha}/restore`, { method: 'POST', body: JSON.stringify({ revision }) }));
 export const copyDeckVersion = async (id, sha, title) => normalizeDeck(await api(`/api/decks/${encodeURIComponent(id)}/history/${sha}/copy`, { method: 'POST', body: JSON.stringify({ title }) }));
 
@@ -275,8 +276,8 @@ export function getDeckFile(deckId, path) {
   return api(`/api/decks/${encodeURIComponent(deckId)}/files/content?path=${encodeURIComponent(path)}`);
 }
 
-export function saveDeckFile(deckId, path, content) {
-  return api(`/api/decks/${encodeURIComponent(deckId)}/files/content`, { method: 'PUT', body: JSON.stringify({ path, content }) });
+export function saveDeckFile(deckId, path, content, options = {}) {
+  return api(`/api/decks/${encodeURIComponent(deckId)}/files/content`, { method: 'PUT', body: JSON.stringify({ path, content, deferHistory: options.deferHistory === true }) });
 }
 
 export async function listShareVisitors(deckId, shareId) {
@@ -318,11 +319,11 @@ export async function uploadDeckFile(deckId, file) {
   });
 }
 
-export async function uploadDeckAsset(deckId, file) {
+export async function uploadDeckAsset(deckId, file, options = {}) {
   const contentBase64 = await fileToBase64(file);
   return api(`/api/decks/${encodeURIComponent(deckId)}/assets`, {
     method: 'POST',
-    body: JSON.stringify({ filename: file.name, contentBase64 }),
+    body: JSON.stringify({ filename: file.name, contentBase64, deferHistory: options.deferHistory === true }),
   });
 }
 

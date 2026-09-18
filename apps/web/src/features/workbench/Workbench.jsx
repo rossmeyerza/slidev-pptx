@@ -45,9 +45,13 @@ export function Workbench({ deck, currentUser, scaffolds = [], scaffoldsLoading 
   const [previewReload, setPreviewReload] = useState(0);
   const [targetCurrentSlide, setTargetCurrentSlide] = useState(false);
   const [visualEditing, setVisualEditing] = useState(false);
+  const [visualFinishing, setVisualFinishing] = useState(false);
+  const [visualEditError, setVisualEditError] = useState('');
+  const [visualEditNotice, setVisualEditNotice] = useState('');
   const { files, setFiles, selectedFile, setSelectedFile, fileContent, setFileContent, filesBusy, setFilesBusy, fileStatus, setFileStatus, openFiles } = useDeckFiles(deck?.id);
   const fileInputRef = useRef(null);
   const previewIframeRef = useRef(null);
+  const visualEditorRef = useRef(null);
   const conversationRef = useRef(null);
   const followConversationRef = useRef(true);
   const scrollAnimationRef = useRef(null);
@@ -118,6 +122,32 @@ export function Workbench({ deck, currentUser, scaffolds = [], scaffoldsLoading 
   const previewStatus = livePreview.isError ? 'fallback' : livePreview.isFetching ? 'starting' : 'custom';
   const displayModel = activeModel || agentContext.data?.model;
   const currentScaffold = scaffolds.find((item) => item.key === deck.scaffoldKey);
+  async function finishVisualEditing() {
+    if (!visualEditing) return true;
+    setVisualFinishing(true);
+    setVisualEditError('');
+    setVisualEditNotice('');
+    try {
+      const result = await visualEditorRef.current?.finish();
+      setVisualEditing(false);
+      setVisualEditNotice(result?.committed ? 'Visual edits saved as a version.' : 'No visual changes to save.');
+      return true;
+    } catch (error) {
+      setVisualEditError(error instanceof Error ? error.message : 'Could not save the visual editing version.');
+      return false;
+    } finally {
+      setVisualFinishing(false);
+    }
+  }
+  async function toggleVisualEditing() {
+    if (visualEditing) {
+      await finishVisualEditing();
+      return;
+    }
+    setVisualEditError('');
+    setVisualEditNotice('');
+    setVisualEditing(true);
+  }
 
   return (
     <section>
@@ -126,7 +156,7 @@ export function Workbench({ deck, currentUser, scaffolds = [], scaffoldsLoading 
           <p className="page-eyebrow mb-1">Workbench</p>
           <h2 className="h3 mb-0">{deck.title}</h2>
         </div>
-        <div className="d-flex flex-wrap gap-2"><button className="btn btn-outline-secondary d-inline-flex align-items-center gap-2" type="button" data-bs-toggle="offcanvas" data-bs-target="#deck-layouts-drawer"><Icon name="templates" />Layouts</button><button className="btn btn-outline-secondary d-inline-flex align-items-center gap-2" type="button" onClick={onHistory} disabled={sending}><Icon name="history" />History</button><button className="btn btn-outline-secondary d-inline-flex align-items-center gap-2" type="button" onClick={startWorkbenchTour}><Icon name="eye" />Quick tour</button><button className="btn btn-outline-secondary" type="button" onClick={onBack}>Back to deck</button></div>
+        <div className="d-flex flex-wrap gap-2"><button className="btn btn-outline-secondary d-inline-flex align-items-center gap-2" type="button" data-bs-toggle="offcanvas" data-bs-target="#deck-layouts-drawer"><Icon name="templates" />Layouts</button><button className="btn btn-outline-secondary d-inline-flex align-items-center gap-2" type="button" onClick={onHistory} disabled={sending}><Icon name="history" />History</button><button className="btn btn-outline-secondary d-inline-flex align-items-center gap-2" type="button" onClick={startWorkbenchTour}><Icon name="eye" />Quick tour</button><button className="btn btn-outline-secondary" type="button" disabled={visualFinishing} onClick={async () => { if (await finishVisualEditing()) onBack(); }}>Back to deck</button></div>
       </div>
 
       <div className="workbench-grid">
@@ -137,12 +167,14 @@ export function Workbench({ deck, currentUser, scaffolds = [], scaffoldsLoading 
               <span className={`badge ${previewStatusClass(previewStatus)}`}>{formatPreviewStatus(previewStatus)}</span>
             </div>
             <div className="btn-toolbar gap-2">
-              <button className={`btn btn-sm d-inline-flex align-items-center gap-1 ${visualEditing ? 'btn-primary' : 'btn-outline-secondary'}`} type="button" disabled={lockedByOther || sending} aria-pressed={visualEditing} onClick={() => setVisualEditing((value) => !value)}><Icon name={visualEditing ? 'check' : 'edit'} size={15} />{visualEditing ? 'Done editing' : 'Visual edit'}</button>
+              <button className={`btn btn-sm d-inline-flex align-items-center gap-1 ${visualEditing ? 'btn-primary' : 'btn-outline-secondary'}`} type="button" disabled={lockedByOther || sending || visualFinishing} aria-pressed={visualEditing} onClick={toggleVisualEditing}><Icon name={visualEditing ? 'check' : 'edit'} size={15} />{visualFinishing ? 'Saving version…' : visualEditing ? 'Done editing' : 'Visual edit'}</button>
               <button className="btn btn-outline-secondary btn-sm" type="button" disabled={livePreview.isFetching} onClick={() => livePreview.refetch()}>Refresh preview</button>
               <button className="btn btn-outline-secondary btn-sm" type="button" disabled={visualEditing} title={visualEditing ? 'Finish visual editing before reloading the frame.' : undefined} onClick={() => setPreviewReload((value) => value + 1)}>Reload frame</button>
             </div>
           </div>
-          {visualEditing ? <Suspense fallback={<div className="border-bottom p-2 small text-body-secondary">Loading visual editor…</div>}><VisualEditor deckId={deck.id} iframeRef={previewIframeRef} enabled={visualEditing} disabled={lockedByOther || sending} /></Suspense> : null}
+          {visualEditError ? <div className="alert alert-danger rounded-0 border-start-0 border-end-0 mb-0 py-2" role="alert">{visualEditError}</div> : null}
+          {visualEditNotice ? <div className="alert alert-success rounded-0 border-start-0 border-end-0 mb-0 py-2" role="status">{visualEditNotice}</div> : null}
+          {visualEditing ? <Suspense fallback={<div className="border-bottom p-2 small text-body-secondary">Loading visual editor…</div>}><VisualEditor ref={visualEditorRef} deckId={deck.id} iframeRef={previewIframeRef} enabled={visualEditing} disabled={lockedByOther || sending || visualFinishing} /></Suspense> : null}
           <div className="d-flex flex-grow-1 align-items-center overflow-hidden bg-body-tertiary">
             <PreviewFrame src={previewUrl} workbench reloadToken={previewReload} iframeRef={previewIframeRef} />
           </div>
@@ -353,7 +385,10 @@ export function Workbench({ deck, currentUser, scaffolds = [], scaffoldsLoading 
           <button className="btn btn-primary" type="button" disabled={!selectedFile || !files.find((file) => file.path === selectedFile)?.editable || filesBusy || lockedByOther} onClick={async () => {
             setFilesBusy(true);
             setFileStatus('');
-            try { await saveDeckFile(deck.id, selectedFile, fileContent); setFileStatus('Saved. Preview hot-reloaded.'); }
+            try {
+              const result = await saveDeckFile(deck.id, selectedFile, fileContent);
+              setFileStatus(result.committed ? 'Saved as a version. Preview hot-reloaded.' : 'No file changes to save.');
+            }
             catch (error) { setFileStatus(error instanceof Error ? error.message : 'Could not save file.'); }
             finally { setFilesBusy(false); }
           }}>{filesBusy ? 'Saving...' : 'Save'}</button>

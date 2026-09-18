@@ -112,11 +112,11 @@ export async function commitDeckHistory(root: string, actor: HistoryActor, summa
   });
 }
 
-/** Preserve pre-existing changes without assigning them to the next requester. */
-export async function prepareDeckHistory(root: string): Promise<void> {
+/** Preserve pre-existing changes under the user who started the next operation. */
+export async function prepareDeckHistory(root: string, actor: HistoryActor = SYSTEM): Promise<void> {
   return withDeckOperation(root, async () => {
-    await initializeDeckHistory(root);
-    await commitDeckHistory(root, SYSTEM, 'Changes made outside an agent run', { kind: 'external' });
+    await initializeDeckHistory(root, actor);
+    await commitDeckHistory(root, actor, 'Changes made outside an agent run', { kind: 'external' });
   });
 }
 
@@ -222,7 +222,7 @@ export async function restoreDeckHistory(root: string, sha: string, revision: st
     if (state.revision !== revision) throw Object.assign(new Error('The deck changed. Refresh history before restoring.'), { statusCode: 409 });
     const target = await readHistoryContent(root, sha);
     const before = await workingContent(root);
-    await prepareDeckHistory(root);
+    await prepareDeckHistory(root, actor);
     try {
       await replaceHistoryContent(root, target);
       return await commitDeckHistory(root, actor, `Restore version ${sha.slice(0, 8)}`, { kind: 'restore' });

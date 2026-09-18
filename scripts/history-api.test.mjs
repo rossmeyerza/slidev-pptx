@@ -83,6 +83,36 @@ test('history HTTP access, preview, stale restore, locks, copies, and browser ru
   assert.deepEqual(await collaborators.list(copied.id), []);
   const copyHead = (await listDeckHistory(decks.deckPath(copied.id))).head;
   assert.equal((await request('editor', `/${copyHead}/preview/theme.css`)).status, 404);
+  assert.equal((await request('viewer', '/checkpoint', {})).status, 403);
+  const checkpointHead = (await listDeckHistory(root)).head;
+  const visualCss = `${await fs.readFile(path.join(root, 'theme.css'), 'utf8')}\n/* visual edit */`;
+  const deferredSave = await fetch(`${origin}/api/decks/${deck.meta.id}/files/content`, {
+    method: 'PUT',
+    headers: { cookie: users.editor.cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ path: 'theme.css', content: visualCss, deferHistory: true }),
+  });
+  assert.equal(deferredSave.status, 200);
+  assert.equal((await listDeckHistory(root)).head, checkpointHead);
+  assert.equal((await listDeckHistory(root)).dirty, true);
+  const checkpoint = await request('editor', '/checkpoint', {});
+  assert.equal(checkpoint.status, 200);
+  assert.equal((await checkpoint.json()).committed, true);
+  const checkpointHistory = await listDeckHistory(root);
+  assert.equal(checkpointHistory.versions[0].author, 'editor');
+  assert.equal(checkpointHistory.versions[0].summary, 'Visual edits');
+  assert.equal(checkpointHistory.versions[0].kind, 'external');
+  assert.equal(checkpointHistory.dirty, false);
+  const manualSave = await fetch(`${origin}/api/decks/${deck.meta.id}/files/content`, {
+    method: 'PUT',
+    headers: { cookie: users.editor.cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ path: 'theme.css', content: `${visualCss}\n/* manual file edit */` }),
+  });
+  assert.equal(manualSave.status, 200);
+  assert.equal((await manualSave.json()).committed, true);
+  const manualHistory = await listDeckHistory(root);
+  assert.equal(manualHistory.versions[0].author, 'editor');
+  assert.equal(manualHistory.versions[0].summary, 'Edited theme.css');
+  assert.equal(manualHistory.dirty, false);
   await decks.acquireEditLock(deck.meta.id, users.owner.id);
   assert.equal((await request('editor', `/${first}/restore`, { revision: history.revision })).status, 409);
   await decks.releaseEditLock(deck.meta.id, users.owner.id);

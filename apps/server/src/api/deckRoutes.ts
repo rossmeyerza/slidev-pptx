@@ -9,6 +9,7 @@ import { sendSse } from './runtimeEvents.js';
 import { asObject, resolveCollaboratorUser, optionalString, optionalPositiveInt, requiredString } from './validation.js';
 import type { ApiServices } from './services.js';
 import { agentRunConfig } from '../agent/agent.js';
+import { commitDeckHistory } from '../decks/history.js';
 
 export function registerDeckRoutes(services: ApiServices): void {
   const { config, decks, shares, collaborators, chat, agentRuns, auth, adminTools, runtimeEvents, router } = services;
@@ -103,6 +104,7 @@ export function registerDeckRoutes(services: ApiServices): void {
     const deck = await decks.update(req.params.id, {
       title: optionalString(body.title),
     });
+    await commitDeckHistory(decks.deckPath(req.params.id), context.user, 'Updated deck details', { kind: 'external' });
     runtimeEvents.emit(deck.meta.id);
     sendJson(res, 200, await formatDeck(deck, await shares.sharesForDeck(req.params.id), chat, decks));
   });
@@ -146,8 +148,12 @@ export function registerDeckRoutes(services: ApiServices): void {
     const requestedPath = requiredString(body.path, 'path');
     if (typeof body.content !== 'string') throw Object.assign(new Error('content is required'), { statusCode: 400 });
     await decks.writeEditableFile(req.params.id, requestedPath, body.content);
+    let sha: string | undefined;
+    if (body.deferHistory !== true) {
+      sha = await commitDeckHistory(decks.deckPath(req.params.id), context.user, `Edited ${requestedPath}`, { kind: 'external' });
+    }
     runtimeEvents.emit(req.params.id, [requestedPath]);
-    sendJson(res, 200, { ok: true });
+    sendJson(res, 200, { ok: true, committed: Boolean(sha), sha });
   });
 
   router.add('POST', '/api/decks/:id/instructions', async (req, res) => {
@@ -165,6 +171,7 @@ export function registerDeckRoutes(services: ApiServices): void {
     await decks.requireEditLock(req.params.id, context.user.id);
     const body = asObject(req.body);
     await decks.revertToSnapshot(req.params.id, optionalString(body.snapshotId));
+    await commitDeckHistory(decks.deckPath(req.params.id), context.user, 'Reverted the last agent change', { kind: 'external' });
     await chat.append(req.params.id, [{ role: 'agent', content: 'Reverted the last agent change.', createdAt: new Date().toISOString() }]);
     const deck = await decks.get(req.params.id);
     runtimeEvents.emit(req.params.id);
@@ -200,6 +207,9 @@ export function registerDeckRoutes(services: ApiServices): void {
     await fs.writeFile(path.join(assetsDir, finalName), data, { flag: 'wx' });
     const relativePath = `assets/${finalName}`;
     await decks.updateMeta(req.params.id, {});
+    if (body.deferHistory !== true) {
+      await commitDeckHistory(decks.deckPath(req.params.id), context.user, `Added ${relativePath}`, { kind: 'external' });
+    }
     runtimeEvents.emit(req.params.id, [relativePath]);
     sendJson(res, 201, { path: relativePath });
   });

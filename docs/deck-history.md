@@ -16,6 +16,12 @@ An unchanged run creates no commit. Failed and canceled edits create no agent
 commit. A Git failure during save restores that run's previous content, including
 slides removed by manifest cleanup, and reports the failure.
 
+DeckHand also commits changes that a user makes without the agent. A file-editor
+save creates a version immediately. A visual editing session creates one version
+when the user selects **Done editing**. DeckHand waits for pending visual saves
+and media uploads before it creates that version. A session with no content
+change does not create a version.
+
 The commit author is the requesting user's name and email. DeckHand is the
 committer. The identity comes from the authenticated request, not from the model
 or request body. A shared edit uses the recorded share visitor's name, email,
@@ -75,16 +81,21 @@ These endpoints use the same authenticated deck permissions:
 - `GET /api/decks/:id/history/:sha/preview/index.html`
 - `POST /api/decks/:id/history/:sha/restore` with the history response's `revision`
 - `POST /api/decks/:id/history/:sha/copy` with an optional `title`
+- `POST /api/decks/:id/history/checkpoint` to finish a visual editing session
 
 Version IDs must be full commit hashes reachable from that deck's `main` branch.
 The API does not expose arbitrary Git objects or repository files.
 
 ## Changes outside the agent
 
-Before each agent run, DeckHand checks for existing content changes, such as
-manual file edits, renames, or snapshot restores. It records these in a separate
-`external` commit by DeckHand. It does not assign them to the next collaborator.
-These checkpoints do not identify who made an out-of-band change.
+DeckHand records app changes made without the agent as `external` commits. The
+authenticated user is the commit author. This includes visual editing, file
+editing, asset uploads, title changes, and snapshot restores.
+
+Before each agent run, DeckHand also checks for content that is not yet in a
+version. It records that content in a separate `external` commit. The user who
+starts the operation is the author. This fallback handles content left after a
+process interruption or a write made outside the app.
 
 Deck operations use the existing per-deck lock. Run one app process per data
 directory. Do not run concurrent manual Git writes in managed deck repositories.
