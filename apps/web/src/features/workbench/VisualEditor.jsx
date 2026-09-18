@@ -10,17 +10,20 @@ import {
   ArrowUpIcon,
   CircleIcon,
   CopyIcon,
+  ImagesSquareIcon,
   LineSegmentIcon,
   RectangleIcon,
   SquareIcon,
   TextTIcon,
   TrashIcon,
 } from '@phosphor-icons/react';
-import { getDeckFile, saveDeckFile } from '../../api.js';
+import { getDeckFile, saveDeckFile, uploadDeckAsset } from '../../api.js';
 
 const ATOMIC_SELECTOR = 'deck-chart, deck-diagram, deck-icon, svg';
 const TEXT_EXCLUDED_SELECTOR = 'img, svg, deck-chart, deck-diagram, deck-icon, video, audio';
 const POSITION_STYLE_NAMES = ['position', 'left', 'top', 'width', 'height', 'margin', 'transform'];
+const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'svg']);
+const VIDEO_EXTENSIONS = new Set(['mp4', 'webm', 'ogv', 'ogg']);
 
 function activeSlide(frame) {
   return frame?.contentDocument?.querySelector('.deck-stage .slide.is-active') ?? null;
@@ -185,6 +188,52 @@ function textElements(elements) {
   return elements.filter((element) => !element.matches(TEXT_EXCLUDED_SELECTOR) && element.getAttribute('data-deck-shape') !== 'line' && Boolean(element.textContent?.trim()));
 }
 
+function mediaKind(file) {
+  const extension = file.name.split('.').pop()?.toLowerCase() ?? '';
+  if (IMAGE_EXTENSIONS.has(extension)) return 'image';
+  if (VIDEO_EXTENSIONS.has(extension)) return 'video';
+  return null;
+}
+
+async function readMediaDimensions(file, kind) {
+  const fallback = kind === 'video' ? { width: 480, height: 270 } : { width: 360, height: 240 };
+  const url = URL.createObjectURL(file);
+  try {
+    return await new Promise((resolve) => {
+      let complete = false;
+      const finish = (width, height) => {
+        if (complete) return;
+        complete = true;
+        window.clearTimeout(timeout);
+        resolve(width > 0 && height > 0 ? { width, height } : fallback);
+      };
+      const timeout = window.setTimeout(() => finish(fallback.width, fallback.height), 5000);
+      if (kind === 'image') {
+        const image = new Image();
+        image.onload = () => finish(image.naturalWidth, image.naturalHeight);
+        image.onerror = () => finish(fallback.width, fallback.height);
+        image.src = url;
+      } else {
+        const video = document.createElement('video');
+        video.preload = 'metadata';
+        video.onloadedmetadata = () => finish(video.videoWidth, video.videoHeight);
+        video.onerror = () => finish(fallback.width, fallback.height);
+        video.src = url;
+      }
+    });
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function fittedMediaDimensions(dimensions) {
+  const scale = Math.min(1, 480 / dimensions.width, 300 / dimensions.height);
+  return {
+    width: Math.max(1, Math.round(dimensions.width * scale)),
+    height: Math.max(1, Math.round(dimensions.height * scale)),
+  };
+}
+
 function ToolButton({ label, title, icon: ToolIcon, disabled, onClick }) {
   return <button className="visual-editor-tool" type="button" title={title} aria-label={title} disabled={disabled} onClick={onClick}>
     <ToolIcon size={22} weight="regular" aria-hidden="true" />
@@ -215,6 +264,7 @@ export function VisualEditor({ deckId, iframeRef, enabled, disabled = false }) {
   const currentSlideNumber = useRef(0);
   const undoStack = useRef([]);
   const redoStack = useRef([]);
+  const mediaInput = useRef(null);
 
   const frame = iframeRef.current;
   const doc = enabled ? frame?.contentDocument ?? null : null;
@@ -456,6 +506,53 @@ export function VisualEditor({ deckId, iframeRef, enabled, disabled = false }) {
     }, [id]);
   }, [disabled, queueSourceEdit]);
 
+  const addMedia = useCallback(async (file) => {
+    if (disabled || !file) return;
+    const kind = mediaKind(file);
+    if (!kind) {
+      setStatus('Choose a PNG, JPEG, WebP, SVG, MP4, WebM, or Ogg file.');
+      return;
+    }
+    setBusy(true);
+    setStatus(`Uploading ${kind}…`);
+    try {
+      const dimensions = fittedMediaDimensions(await readMediaDimensions(file, kind));
+      const uploaded = await uploadDeckAsset(deckId, file);
+      const id = crypto.randomUUID();
+      await queueSourceEdit(`Added ${kind}`, (root) => {
+        const element = root.ownerDocument.createElement(kind === 'image' ? 'img' : 'video');
+        element.setAttribute('data-deck-id', id);
+        element.setAttribute('data-deck-media', kind);
+        element.setAttribute('src', uploaded.path);
+        element.setAttribute('draggable', 'false');
+        if (kind === 'image') {
+          element.setAttribute('alt', file.name.replace(/\.[^.]+$/, ''));
+        } else {
+          element.setAttribute('aria-label', file.name.replace(/\.[^.]+$/, ''));
+          element.setAttribute('controls', '');
+          element.setAttribute('playsinline', '');
+          element.setAttribute('preload', 'metadata');
+        }
+        Object.assign(element.style, {
+          position: 'absolute',
+          left: `${Math.round((1280 - dimensions.width) / 2)}px`,
+          top: `${Math.round((720 - dimensions.height) / 2)}px`,
+          width: `${dimensions.width}px`,
+          height: `${dimensions.height}px`,
+          objectFit: 'contain',
+          background: kind === 'video' ? '#000000' : 'transparent',
+          margin: '0px',
+          zIndex: '2',
+        });
+        root.appendChild(element);
+      }, [id]);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : 'The media upload failed.');
+    } finally {
+      setBusy(false);
+    }
+  }, [deckId, disabled, queueSourceEdit]);
+
   const deleteSelected = useCallback(() => {
     if (disabled || !selected.length) return;
     const liveSlide = activeSlide(iframeRef.current);
@@ -657,11 +754,17 @@ export function VisualEditor({ deckId, iframeRef, enabled, disabled = false }) {
         <div className="visual-editor-section" role="group" aria-label="Add an element">
           <span className="visual-editor-section-label">Insert</span>
           <div className="visual-editor-tool-list">
+            <input ref={mediaInput} type="file" hidden accept=".png,.jpg,.jpeg,.webp,.svg,.mp4,.webm,.ogv,.ogg,image/png,image/jpeg,image/webp,image/svg+xml,video/mp4,video/webm,video/ogg" onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) addMedia(file);
+              event.target.value = '';
+            }} />
             <ToolButton label="Text" title="Add text box" icon={TextTIcon} disabled={disabled || busy} onClick={() => addShape('text box')} />
             <ToolButton label="Box" title="Add rectangle" icon={SquareIcon} disabled={disabled || busy} onClick={() => addShape('rectangle')} />
-            <ToolButton label="Rounded" title="Add rounded rectangle" icon={RectangleIcon} disabled={disabled || busy} onClick={() => addShape('rounded rectangle')} />
+            <ToolButton label="Round" title="Add rounded rectangle" icon={RectangleIcon} disabled={disabled || busy} onClick={() => addShape('rounded rectangle')} />
             <ToolButton label="Ellipse" title="Add ellipse" icon={CircleIcon} disabled={disabled || busy} onClick={() => addShape('ellipse')} />
             <ToolButton label="Line" title="Add line" icon={LineSegmentIcon} disabled={disabled || busy} onClick={() => addShape('line')} />
+            <ToolButton label="Media" title="Upload image or video" icon={ImagesSquareIcon} disabled={disabled || busy} onClick={() => mediaInput.current?.click()} />
           </div>
         </div>
 

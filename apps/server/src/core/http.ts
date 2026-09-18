@@ -195,9 +195,16 @@ export function contentType(filePath: string): string {
     '.json': 'application/json; charset=utf-8',
     '.md': 'text/markdown; charset=utf-8',
     '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.gif': 'image/gif',
     '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
     '.svg': 'image/svg+xml',
     '.webp': 'image/webp',
+    '.mp4': 'video/mp4',
+    '.webm': 'video/webm',
+    '.ogv': 'video/ogg',
+    '.ogg': 'video/ogg',
   };
   return types[extension] ?? 'application/octet-stream';
 }

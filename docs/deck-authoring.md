@@ -203,6 +203,9 @@ Initial rendering, thumbnails, reduced-motion mode, and exports skip animation.
 - Keep the deck's fonts self-hosted under `assets/fonts` (`@font-face` in
   `theme.css`). No external font or asset URLs — decks must render offline
   and export deterministically.
+- Visual-editor media uploads are stored under `assets/`. Supported image
+  formats are PNG, JPEG, WebP, and SVG. Supported video formats are MP4, WebM,
+  and Ogg.
 - The runtime chrome accent color is `--deck-primary` (default `#3ab9d5`);
   a theme may override it on `:root` to match the deck brand.
 - Animations are allowed for presentation polish but must settle quickly; the

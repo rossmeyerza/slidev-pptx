@@ -733,7 +733,7 @@ h1, h2, h3, h4, h5, h6,
   flex-direction: column;
   justify-content: center;
   gap: 0.3rem;
-  min-width: 6.25rem;
+  min-width: 5.25rem;
 }
 
 .visual-editor-mode {
@@ -759,7 +759,7 @@ h1, h2, h3, h4, h5, h6,
 }
 
 .visual-editor-selection {
-  max-width: 7.25rem;
+  max-width: 6rem;
   overflow: hidden;
   color: var(--editor-muted);
   font-size: 0.7rem;
@@ -816,9 +816,9 @@ h1, h2, h3, h4, h5, h6,
 .visual-editor-tool {
   flex-direction: column;
   gap: 0.22rem;
-  min-width: 2.65rem;
+  min-width: 2.35rem;
   height: 3.25rem;
-  padding: 0.35rem 0.25rem;
+  padding: 0.35rem 0.15rem;
   border-radius: 0.45rem;
 }
 

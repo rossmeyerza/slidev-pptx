@@ -179,7 +179,8 @@ export function registerDeckRoutes(services: ApiServices): void {
     const requestedName = requiredString(body.filename, 'filename').replaceAll('\\', '/');
     const filename = path.posix.basename(requestedName);
     const extension = path.extname(filename).slice(1).toLowerCase();
-    if (!['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'ttf', 'otf', 'woff', 'woff2'].includes(extension)) {
+    const videoExtensions = ['mp4', 'webm', 'ogv', 'ogg'];
+    if (!['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'ttf', 'otf', 'woff', 'woff2', ...videoExtensions].includes(extension)) {
       throw Object.assign(new Error('Unsupported asset type'), { statusCode: 400 });
     }
     const encoded = requiredString(body.contentBase64, 'contentBase64');
@@ -187,7 +188,8 @@ export function registerDeckRoutes(services: ApiServices): void {
       throw Object.assign(new Error('Invalid base64 asset content'), { statusCode: 400 });
     }
     const data = Buffer.from(encoded, 'base64');
-    if (data.length > 8 * 1024 * 1024) throw Object.assign(new Error('Asset exceeds the 8 MB limit'), { statusCode: 413 });
+    const limit = videoExtensions.includes(extension) ? 20 * 1024 * 1024 : 8 * 1024 * 1024;
+    if (data.length > limit) throw Object.assign(new Error(`Asset exceeds the ${limit / 1024 / 1024} MB limit`), { statusCode: 413 });
     const assetsDir = path.join(decks.deckPath(req.params.id), 'assets');
     await fs.mkdir(assetsDir, { recursive: true });
     const stem = path.basename(filename, path.extname(filename));

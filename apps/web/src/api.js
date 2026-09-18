@@ -318,6 +318,14 @@ export async function uploadDeckFile(deckId, file) {
   });
 }
 
+export async function uploadDeckAsset(deckId, file) {
+  const contentBase64 = await fileToBase64(file);
+  return api(`/api/decks/${encodeURIComponent(deckId)}/assets`, {
+    method: 'POST',
+    body: JSON.stringify({ filename: file.name, contentBase64 }),
+  });
+}
+
 export async function getExport(jobId) {
   return api(`/api/exports/${encodeURIComponent(jobId)}`);
 }
