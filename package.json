@@ -20,6 +20,7 @@
     "db:migrate": "npm run build:server && node apps/server/dist/db/migrate.js",
     "auth:schema": "npm run build:server && node apps/server/dist/auth/betterAuthSchema.js",
     "dev": "bash scripts/dev.sh",
+    "dev:tunnel": "DECKHAND_DEV_TUNNEL=true bash scripts/dev.sh",
     "dev:web": "vite --config apps/web/vite.config.js",
     "start:server": "node apps/server/dist/index.js",
     "dev:server": "nodemon --watch apps/server/src --ext ts --exec \"npm run build:server && node apps/server/dist/index.js\"",

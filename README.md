@@ -48,6 +48,23 @@ npm run start:server
 
 Open `http://127.0.0.1:4321`.
 
+To start the development stack with a temporary public Cloudflare Quick Tunnel,
+run:
+
+```sh
+npm run dev:tunnel
+```
+
+The command tunnels the BrowserSync development proxy on port 3000. The public
+`trycloudflare.com` URL appears in the `tunnel` output and changes each time.
+Set `DEV_PROXY_PORT` to use a different local proxy port. The command refuses to
+start a public tunnel when `AUTH_BYPASS=true` in the environment, `.env`, or
+`.env.local`.
+
+Quick Tunnels do not provide a stable external base URL. Use a named tunnel and
+set `PUBLIC_BASE_URL` and `BETTER_AUTH_URL` when externally generated login links
+must use a fixed hostname.
+
 Useful environment variables:
 
 ```sh
