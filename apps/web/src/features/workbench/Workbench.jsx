@@ -137,7 +137,7 @@ export function Workbench({ deck, currentUser, scaffolds = [], scaffoldsLoading 
               <span className={`badge ${previewStatusClass(previewStatus)}`}>{formatPreviewStatus(previewStatus)}</span>
             </div>
             <div className="btn-toolbar gap-2">
-              <button className={`btn btn-sm ${visualEditing ? 'btn-primary' : 'btn-outline-secondary'}`} type="button" disabled={lockedByOther || sending} aria-pressed={visualEditing} onClick={() => setVisualEditing((value) => !value)}>{visualEditing ? 'Finish visual edit' : 'Visual edit'}</button>
+              <button className={`btn btn-sm d-inline-flex align-items-center gap-1 ${visualEditing ? 'btn-primary' : 'btn-outline-secondary'}`} type="button" disabled={lockedByOther || sending} aria-pressed={visualEditing} onClick={() => setVisualEditing((value) => !value)}><Icon name={visualEditing ? 'check' : 'edit'} size={15} />{visualEditing ? 'Done editing' : 'Visual edit'}</button>
               <button className="btn btn-outline-secondary btn-sm" type="button" disabled={livePreview.isFetching} onClick={() => livePreview.refetch()}>Refresh preview</button>
               <button className="btn btn-outline-secondary btn-sm" type="button" disabled={visualEditing} title={visualEditing ? 'Finish visual editing before reloading the frame.' : undefined} onClick={() => setPreviewReload((value) => value + 1)}>Reload frame</button>
             </div>

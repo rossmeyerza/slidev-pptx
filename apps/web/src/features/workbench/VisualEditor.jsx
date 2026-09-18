@@ -3,6 +3,17 @@ import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Moveable from 'react-moveable';
 import Selecto from 'react-selecto';
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  CircleIcon,
+  CopyIcon,
+  LineSegmentIcon,
+  RectangleIcon,
+  SquareIcon,
+  TextTIcon,
+  TrashIcon,
+} from '@phosphor-icons/react';
 import { getDeckFile, saveDeckFile } from '../../api.js';
 
 const ATOMIC_SELECTOR = 'deck-chart, deck-diagram, deck-icon, svg';
@@ -131,11 +142,25 @@ function serializeSlide(root) {
 }
 
 function selectedLabel(elements) {
-  if (!elements.length) return 'No element selected';
+  if (!elements.length) return 'No selection';
   if (elements.length > 1) return `${elements.length} elements selected`;
   const element = elements[0];
   const shape = element.getAttribute('data-deck-shape');
-  return shape ? `${shape} selected` : `${element.tagName.toLowerCase()} selected`;
+  const name = shape || element.tagName.toLowerCase();
+  return `${name.charAt(0).toUpperCase()}${name.slice(1)} selected`;
+}
+
+function ToolButton({ label, title, icon: ToolIcon, disabled, onClick }) {
+  return <button className="visual-editor-tool" type="button" title={title} aria-label={title} disabled={disabled} onClick={onClick}>
+    <ToolIcon size={22} weight="regular" aria-hidden="true" />
+    <span>{label}</span>
+  </button>;
+}
+
+function ActionButton({ label, icon: ActionIcon, danger = false, disabled, onClick }) {
+  return <button className={`visual-editor-action${danger ? ' is-danger' : ''}`} type="button" title={label} aria-label={label} disabled={disabled} onClick={onClick}>
+    <ActionIcon size={18} weight="regular" aria-hidden="true" />
+  </button>;
 }
 
 export function VisualEditor({ deckId, iframeRef, enabled, disabled = false }) {
@@ -146,6 +171,8 @@ export function VisualEditor({ deckId, iframeRef, enabled, disabled = false }) {
   const [fill, setFill] = useState('#ffffff');
   const [textColor, setTextColor] = useState('#18202f');
   const [fontSize, setFontSize] = useState('24');
+  const [outlineColor, setOutlineColor] = useState('#18202f');
+  const [outlineWidth, setOutlineWidth] = useState('2');
   const saveQueue = useRef(Promise.resolve());
   const currentSlideNumber = useRef(0);
 
@@ -324,11 +351,15 @@ export function VisualEditor({ deckId, iframeRef, enabled, disabled = false }) {
 
   useEffect(() => {
     if (selected.length !== 1) return;
-    const style = selected[0].ownerDocument.defaultView?.getComputedStyle(selected[0]);
+    const element = selected[0];
+    const style = element.ownerDocument.defaultView?.getComputedStyle(element);
     if (!style) return;
     setFill(colorToHex(style.backgroundColor, '#ffffff'));
     setTextColor(colorToHex(style.color, '#18202f'));
     setFontSize(String(Math.round(Number.parseFloat(style.fontSize) || 24)));
+    const isLine = element.getAttribute('data-deck-shape') === 'line';
+    setOutlineColor(colorToHex(isLine ? style.backgroundColor : style.borderTopColor, '#18202f'));
+    setOutlineWidth(String(Math.round(Number.parseFloat(isLine ? style.height : style.borderTopWidth) || 0)));
   }, [selected]);
 
   const addShape = useCallback((kind) => {
@@ -397,6 +428,31 @@ export function VisualEditor({ deckId, iframeRef, enabled, disabled = false }) {
     selected.forEach((element) => Object.entries(styles).forEach(([name, value]) => element.style.setProperty(name, value)));
     persistElements(selected, Object.keys(styles)).catch(() => undefined);
     setStatus(summary);
+  }, [disabled, persistElements, selected]);
+
+  const applyOutlineColor = useCallback((value) => {
+    if (disabled || !selected.length) return;
+    selected.forEach((element) => {
+      const property = element.getAttribute('data-deck-shape') === 'line' ? 'background-color' : 'border-color';
+      element.style.setProperty(property, value);
+    });
+    persistElements(selected, ['background-color', 'border-color']).catch(() => undefined);
+    setStatus('Changed outline colour.');
+  }, [disabled, persistElements, selected]);
+
+  const applyOutlineWidth = useCallback((value) => {
+    if (disabled || !selected.length) return;
+    const width = Math.max(0, Math.min(40, Number(value) || 0));
+    selected.forEach((element) => {
+      if (element.getAttribute('data-deck-shape') === 'line') {
+        element.style.height = `${Math.max(1, width)}px`;
+      } else {
+        element.style.borderWidth = `${width}px`;
+        element.style.borderStyle = width > 0 ? 'solid' : 'none';
+      }
+    });
+    persistElements(selected, ['height', 'border-width', 'border-style']).catch(() => undefined);
+    setStatus('Changed outline width.');
   }, [disabled, persistElements, selected]);
 
   const changeLayer = useCallback((direction) => {
@@ -478,41 +534,79 @@ export function VisualEditor({ deckId, iframeRef, enabled, disabled = false }) {
   ) : null;
 
   return <>
-    <div className="border-bottom bg-body p-2">
-      <div className="d-flex flex-wrap align-items-center gap-2">
-        <span className="badge text-bg-primary">Visual edit</span>
-        <span className="small text-body-secondary">{selectedLabel(selected)}</span>
-        <div className="vr" />
-        <div className="btn-group btn-group-sm" role="group" aria-label="Add an element">
-          <button className="btn btn-outline-secondary" type="button" disabled={disabled || busy} onClick={() => addShape('text box')}>Text</button>
-          <button className="btn btn-outline-secondary" type="button" disabled={disabled || busy} onClick={() => addShape('rectangle')}>Rectangle</button>
-          <button className="btn btn-outline-secondary" type="button" disabled={disabled || busy} onClick={() => addShape('rounded rectangle')}>Rounded</button>
-          <button className="btn btn-outline-secondary" type="button" disabled={disabled || busy} onClick={() => addShape('ellipse')}>Ellipse</button>
-          <button className="btn btn-outline-secondary" type="button" disabled={disabled || busy} onClick={() => addShape('line')}>Line</button>
+    <div className="visual-editor-toolbar">
+      <div className="visual-editor-ribbon">
+        <div className="visual-editor-context">
+          <span className="visual-editor-mode"><span className="visual-editor-mode-dot" />Visual editor</span>
+          <span className="visual-editor-selection">{selectedLabel(selected)}</span>
         </div>
-        <label className="small d-flex align-items-center gap-1">Fill
-          <input className="form-control form-control-color form-control-sm" type="color" value={fill} disabled={disabled || !selected.length} onChange={(event) => {
-            setFill(event.target.value);
-            applyStyle({ 'background-color': event.target.value }, 'Changed fill.');
-          }} />
-        </label>
-        <label className="small d-flex align-items-center gap-1">Text
-          <input className="form-control form-control-color form-control-sm" type="color" value={textColor} disabled={disabled || !selected.length} onChange={(event) => {
-            setTextColor(event.target.value);
-            applyStyle({ color: event.target.value }, 'Changed text colour.');
-          }} />
-        </label>
-        <label className="small d-flex align-items-center gap-1">Size
-          <input className="form-control form-control-sm" type="number" min="8" max="160" step="1" value={fontSize} disabled={disabled || !selected.length} onChange={(event) => setFontSize(event.target.value)} onBlur={() => applyStyle({ 'font-size': `${Math.max(8, Number(fontSize) || 24)}px` }, 'Changed text size.')} />
-        </label>
-        <div className="btn-group btn-group-sm ms-auto" role="group" aria-label="Element actions">
-          <button className="btn btn-outline-secondary" type="button" disabled={disabled || selected.length !== 1} onClick={() => changeLayer(1)}>Forward</button>
-          <button className="btn btn-outline-secondary" type="button" disabled={disabled || selected.length !== 1} onClick={() => changeLayer(-1)}>Backward</button>
-          <button className="btn btn-outline-secondary" type="button" disabled={disabled || selected.length !== 1 || busy} onClick={duplicateSelected}>Duplicate</button>
-          <button className="btn btn-outline-danger" type="button" disabled={disabled || !selected.length || busy} onClick={deleteSelected}>Delete</button>
+
+        <div className="visual-editor-separator" />
+
+        <div className="visual-editor-section" role="group" aria-label="Add an element">
+          <span className="visual-editor-section-label">Insert</span>
+          <div className="visual-editor-tool-list">
+            <ToolButton label="Text" title="Add text box" icon={TextTIcon} disabled={disabled || busy} onClick={() => addShape('text box')} />
+            <ToolButton label="Box" title="Add rectangle" icon={SquareIcon} disabled={disabled || busy} onClick={() => addShape('rectangle')} />
+            <ToolButton label="Rounded" title="Add rounded rectangle" icon={RectangleIcon} disabled={disabled || busy} onClick={() => addShape('rounded rectangle')} />
+            <ToolButton label="Ellipse" title="Add ellipse" icon={CircleIcon} disabled={disabled || busy} onClick={() => addShape('ellipse')} />
+            <ToolButton label="Line" title="Add line" icon={LineSegmentIcon} disabled={disabled || busy} onClick={() => addShape('line')} />
+          </div>
+        </div>
+
+        <div className="visual-editor-separator" />
+
+        <div className="visual-editor-section visual-editor-properties" role="group" aria-label="Element appearance">
+          <span className="visual-editor-section-label">Appearance</span>
+          <div className="visual-editor-property-list">
+            <label className="visual-editor-field">
+              <span>Fill</span>
+              <input className="visual-editor-colour" type="color" value={fill} title="Fill colour" disabled={disabled || !selected.length} onChange={(event) => {
+                setFill(event.target.value);
+                applyStyle({ 'background-color': event.target.value }, 'Changed fill.');
+              }} />
+            </label>
+            <label className="visual-editor-field">
+              <span>Text</span>
+              <input className="visual-editor-colour" type="color" value={textColor} title="Text colour" disabled={disabled || !selected.length} onChange={(event) => {
+                setTextColor(event.target.value);
+                applyStyle({ color: event.target.value }, 'Changed text colour.');
+              }} />
+            </label>
+            <label className="visual-editor-field">
+              <span>Outline</span>
+              <input className="visual-editor-colour" type="color" value={outlineColor} title="Outline colour" disabled={disabled || !selected.length} onChange={(event) => {
+                setOutlineColor(event.target.value);
+                applyOutlineColor(event.target.value);
+              }} />
+            </label>
+            <label className="visual-editor-field visual-editor-field-number">
+              <span>Outline</span>
+              <span className="visual-editor-number-wrap"><input type="number" min="0" max="40" step="1" value={outlineWidth} aria-label="Outline width" disabled={disabled || !selected.length} onChange={(event) => setOutlineWidth(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} onBlur={() => applyOutlineWidth(outlineWidth)} /><span>px</span></span>
+            </label>
+            <label className="visual-editor-field visual-editor-field-number">
+              <span>Text size</span>
+              <span className="visual-editor-number-wrap"><input type="number" min="8" max="160" step="1" value={fontSize} aria-label="Text size" disabled={disabled || !selected.length} onChange={(event) => setFontSize(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} onBlur={() => applyStyle({ 'font-size': `${Math.max(8, Number(fontSize) || 24)}px` }, 'Changed text size.')} /><span>px</span></span>
+            </label>
+          </div>
+        </div>
+
+        <div className="visual-editor-separator" />
+
+        <div className="visual-editor-section visual-editor-actions" role="group" aria-label="Element actions">
+          <span className="visual-editor-section-label">Arrange</span>
+          <div className="visual-editor-action-list">
+            <ActionButton label="Bring forward" icon={ArrowUpIcon} disabled={disabled || selected.length !== 1} onClick={() => changeLayer(1)} />
+            <ActionButton label="Send backward" icon={ArrowDownIcon} disabled={disabled || selected.length !== 1} onClick={() => changeLayer(-1)} />
+            <ActionButton label="Duplicate" icon={CopyIcon} disabled={disabled || selected.length !== 1 || busy} onClick={duplicateSelected} />
+            <ActionButton label="Delete" icon={TrashIcon} danger disabled={disabled || !selected.length || busy} onClick={deleteSelected} />
+          </div>
         </div>
       </div>
-      <div className="small text-body-secondary mt-1" role="status">{status || 'Click an element to select it. Double-click a text element to edit it. Drag on empty space to select more than one element.'}</div>
+      <div className="visual-editor-status" role="status">
+        <span className={`visual-editor-status-dot${busy ? ' is-busy' : ''}`} />
+        {status || 'Click an element to select it. Double-click text to edit it. Drag on empty space to select more than one element.'}
+      </div>
     </div>
     {portal}
   </>;
