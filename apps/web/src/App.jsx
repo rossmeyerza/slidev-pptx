@@ -311,10 +311,10 @@ export function App() {
               }
               navigateToView('detail', selectedDeck?.id);
             }}
-            onSend={async (instruction, onEvent, targetSlide, thinkingLevel) => {
+            onSend={async (instruction, onEvent, targetSlide, thinkingLevel, annotations) => {
               if (!selectedDeck) return;
               try {
-                refreshDeck(await sendInstructionStream(selectedDeck.id, instruction, onEvent, targetSlide, thinkingLevel));
+                refreshDeck(await sendInstructionStream(selectedDeck.id, instruction, onEvent, targetSlide, thinkingLevel, annotations));
               } finally {
                 await queryClient.invalidateQueries({ queryKey: queryKeys.deck(selectedDeck.id) });
               }

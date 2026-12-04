@@ -205,6 +205,7 @@ flowchart LR
                 <ul className="mb-0">
                   <li className="mb-2">Attach source files before you send the request.</li>
                   <li className="mb-2">Select <strong>Current slide only</strong> for a focused change.</li>
+                  <li className="mb-2">Use <strong>Markup</strong> to attach a note to a specific slide element.</li>
                   <li className="mb-2">Ask for speaker notes when a presenter needs more context.</li>
                   <li>State what must not change, such as data, wording, or brand colors.</li>
                 </ul>

@@ -700,6 +700,39 @@ h1, h2, h3, h4, h5, h6,
   flex: 0 0 auto;
 }
 
+/* ---------- slide markup ---------- */
+
+.markup-editor {
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.markup-editor-notes {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(18rem, 1fr);
+  gap: 0.5rem;
+  max-height: 10rem;
+  overflow: auto;
+}
+
+.markup-editor-notes .min-w-0 {
+  min-width: 0;
+}
+
+.markup-note-number {
+  display: inline-grid;
+  width: 1.5rem;
+  height: 1.5rem;
+  flex: 0 0 1.5rem;
+  place-items: center;
+  border-radius: 999px;
+  color: #111820;
+  background: #ffbf47;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
 /* ---------- visual editor ribbon ---------- */
 
 .visual-editor-toolbar {

@@ -22,6 +22,7 @@ import { runPiAgentDeckEdit, assertAgentCompleted } from '../apps/server/dist/ag
 import { createExportInput, removeExportInput } from '../apps/server/dist/export/exportInput.js';
 import { ExportService } from '../apps/server/dist/export/exporter.js';
 import { createApiRouter } from '../apps/server/dist/api/routes.js';
+import { formatVisualAnnotations, prepareAgentInstruction } from '../apps/server/dist/api/instructions.js';
 import { sendError } from '../apps/server/dist/core/http.js';
 
 function deferred() {
@@ -65,6 +66,41 @@ test('concurrent collaborator updates across service instances are retained', as
   const { config, deck } = await fixture(t);
   await Promise.all(Array.from({ length: 30 }, (_, n) => new CollaboratorService(config).upsert({ deckId: deck.meta.id, userId: `user-${n}`, role: 'editor' })));
   assert.equal((await new CollaboratorService(config).list(deck.meta.id)).length, 30);
+});
+
+test('visual annotations become validated agent Markdown', async (t) => {
+  const { decks, deck, slide } = await fixture(t);
+  const annotation = {
+    slideNumber: 1,
+    slidePath: slide,
+    comment: 'Move this heading down and make it shorter.',
+    target: {
+      dataDeckId: 'heading-1',
+      domPath: [0],
+      tag: 'h1',
+      elementId: 'title',
+      classes: ['display-title'],
+      attributes: { 'aria-label': 'Title' },
+      text: 'A long heading',
+      bounds: { x: 80, y: 72, width: 720, height: 96 },
+    },
+  };
+  const markdown = await formatVisualAnnotations(decks, deck, [annotation]);
+  assert.match(markdown, /^## Visual review notes/m);
+  assert.ok(markdown.includes(`Source: \`${slide}\``));
+  assert.match(markdown, /Stable ID: `heading-1`/);
+  assert.match(markdown, /> Move this heading down and make it shorter\./);
+  const prepared = await prepareAgentInstruction(decks, deck, { instruction: 'Apply this review.', annotations: [annotation] });
+  assert.match(prepared.agentInstruction, /^Apply this review\./);
+  assert.match(prepared.agentInstruction, /## Visual review notes/);
+  await assert.rejects(
+    formatVisualAnnotations(decks, deck, [{ ...annotation, slidePath: 'slides/not-in-this-deck.html' }]),
+    /slidePath does not match deck\.json/,
+  );
+  await assert.rejects(
+    formatVisualAnnotations(decks, deck, [{ ...annotation, comment: '   ' }]),
+    /comment is required/,
+  );
 });
 
 test('a JSON login token can be consumed only once under contention', async (t) => {

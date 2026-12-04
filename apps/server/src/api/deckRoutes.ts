@@ -4,7 +4,7 @@ import { promises as fs } from "node:fs";
 
 import { decksVisibleToUser, requireDeckAccess } from './access.js';
 import { formatDeck, runtimePreview, formatShare, normalizeDraftDeckUrl, normalizePublishedDeckUrl, formatCollaborators } from './deckResponses.js';
-import { recordInstruction, targetedInstruction } from './instructions.js';
+import { prepareAgentInstruction, recordInstruction } from './instructions.js';
 import { sendSse } from './runtimeEvents.js';
 import { asObject, resolveCollaboratorUser, optionalString, optionalPositiveInt, requiredString } from './validation.js';
 import type { ApiServices } from './services.js';
@@ -257,8 +257,7 @@ export function registerDeckRoutes(services: ApiServices): void {
     await requireDeckAccess(decks, collaborators, req.params.id, context.user, 'edit');
     await decks.requireEditLock(req.params.id, context.user.id);
     const body = asObject(req.body);
-    const instruction = optionalString(body.instruction) ?? optionalString(body.message) ?? '';
-    await targetedInstruction(decks, await decks.get(req.params.id), body.targetSlide, instruction.trim());
+    await prepareAgentInstruction(decks, await decks.get(req.params.id), body);
     res.writeHead(200, {
       'content-type': 'text/event-stream; charset=utf-8',
       'cache-control': 'no-cache, no-transform',

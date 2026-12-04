@@ -1,4 +1,4 @@
-import { ChatCircleIcon, MagicWandIcon, ShareNetworkIcon, FilePptIcon, PresentationIcon, UsersIcon, LinkIcon, UploadSimpleIcon, LightningIcon, PencilSimpleIcon, EyeIcon, SparkleIcon, PaletteIcon, TimerIcon, ClockCounterClockwiseIcon, ListIcon, SunIcon, MoonIcon, SquaresFourIcon, GearSixIcon, CaretUpIcon, CaretDownIcon, CheckCircleIcon, WarningCircleIcon, ArrowUpIcon, PaperclipIcon, UserIcon, SignOutIcon, BookOpenTextIcon } from '@phosphor-icons/react';
+import { ChatCircleIcon, MagicWandIcon, ShareNetworkIcon, FilePptIcon, PresentationIcon, UsersIcon, LinkIcon, UploadSimpleIcon, LightningIcon, PencilSimpleIcon, EyeIcon, SparkleIcon, PaletteIcon, TimerIcon, ClockCounterClockwiseIcon, ListIcon, SunIcon, MoonIcon, SquaresFourIcon, GearSixIcon, CaretUpIcon, CaretDownIcon, CheckCircleIcon, WarningCircleIcon, ArrowUpIcon, PaperclipIcon, UserIcon, SignOutIcon, BookOpenTextIcon, CrosshairIcon } from '@phosphor-icons/react';
 
 const ICONS = {
   chat: ChatCircleIcon, magic: MagicWandIcon, share: ShareNetworkIcon,
@@ -9,6 +9,7 @@ const ICONS = {
   sun: SunIcon, moon: MoonIcon, templates: SquaresFourIcon,
   settings: GearSixIcon, 'caret-up': CaretUpIcon, user: UserIcon, logout: SignOutIcon,
   docs: BookOpenTextIcon,
+  markup: CrosshairIcon,
   'caret-down': CaretDownIcon, check: CheckCircleIcon, warning: WarningCircleIcon, send: ArrowUpIcon, attach: PaperclipIcon,
 };
 

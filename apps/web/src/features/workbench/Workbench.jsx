@@ -6,6 +6,7 @@ import { getDeckAgentContext, getDeckFile, saveDeckFile, queryKeys, startLivePre
 import { useDeckFiles } from './useDeckFiles.js';
 const CodeEditor = lazy(() => import('../../components/CodeEditor.jsx'));
 const VisualEditor = lazy(() => import('./VisualEditor.jsx').then((module) => ({ default: module.VisualEditor })));
+const MarkupEditor = lazy(() => import('./MarkupEditor.jsx').then((module) => ({ default: module.MarkupEditor })));
 import { ConversationMessage, ToolAccordion } from './ConversationMessage.jsx';
 
 import { Icon } from '../../components/Icon.jsx';
@@ -48,8 +49,11 @@ export function Workbench({ deck, currentUser, scaffolds = [], scaffoldsLoading 
   const [visualFinishing, setVisualFinishing] = useState(false);
   const [visualEditError, setVisualEditError] = useState('');
   const [visualEditNotice, setVisualEditNotice] = useState('');
+  const [markupEditing, setMarkupEditing] = useState(false);
+  const [annotations, setAnnotations] = useState([]);
   const { files, setFiles, selectedFile, setSelectedFile, fileContent, setFileContent, filesBusy, setFilesBusy, fileStatus, setFileStatus, openFiles } = useDeckFiles(deck?.id);
   const fileInputRef = useRef(null);
+  const instructionInputRef = useRef(null);
   const previewIframeRef = useRef(null);
   const visualEditorRef = useRef(null);
   const conversationRef = useRef(null);
@@ -107,6 +111,10 @@ export function Workbench({ deck, currentUser, scaffolds = [], scaffoldsLoading 
     try { localStorage.setItem('deckhand-thinking-level', thinkingLevel); } catch {}
   }, [thinkingLevel]);
   useEffect(() => {
+    setMarkupEditing(false);
+    setAnnotations([]);
+  }, [deck?.id]);
+  useEffect(() => {
     // New messages (including our pending message) always reveal the latest turn.
     followConversationRef.current = true;
     scrollConversationToBottom();
@@ -146,8 +154,27 @@ export function Workbench({ deck, currentUser, scaffolds = [], scaffoldsLoading 
     }
     setVisualEditError('');
     setVisualEditNotice('');
+    setMarkupEditing(false);
     setVisualEditing(true);
   }
+  async function toggleMarkupEditing() {
+    if (markupEditing) {
+      setMarkupEditing(false);
+      return;
+    }
+    if (visualEditing && !await finishVisualEditing()) return;
+    setVisualEditError('');
+    setVisualEditNotice('');
+    setTargetCurrentSlide(false);
+    setMarkupEditing(true);
+  }
+  function useMarkupInPrompt() {
+    setMarkupEditing(false);
+    window.setTimeout(() => instructionInputRef.current?.focus(), 0);
+  }
+
+  const completeAnnotations = annotations.filter((annotation) => annotation.comment.trim());
+  const annotationsReady = annotations.length > 0 && completeAnnotations.length === annotations.length;
 
   return (
     <section>
@@ -168,13 +195,15 @@ export function Workbench({ deck, currentUser, scaffolds = [], scaffoldsLoading 
             </div>
             <div className="btn-toolbar gap-2">
               <button className={`btn btn-sm d-inline-flex align-items-center gap-1 ${visualEditing ? 'btn-primary' : 'btn-outline-secondary'}`} type="button" disabled={lockedByOther || sending || visualFinishing} aria-pressed={visualEditing} onClick={toggleVisualEditing}><Icon name={visualEditing ? 'check' : 'edit'} size={15} />{visualFinishing ? 'Saving version…' : visualEditing ? 'Done editing' : 'Visual edit'}</button>
+              <button className={`btn btn-sm d-inline-flex align-items-center gap-1 ${markupEditing ? 'btn-primary' : 'btn-outline-secondary'}`} type="button" disabled={lockedByOther || sending || visualFinishing} aria-pressed={markupEditing} onClick={toggleMarkupEditing}><Icon name={markupEditing ? 'check' : 'markup'} size={15} />{markupEditing ? 'Done marking' : 'Markup'}</button>
               <button className="btn btn-outline-secondary btn-sm" type="button" disabled={livePreview.isFetching} onClick={() => livePreview.refetch()}>Refresh preview</button>
-              <button className="btn btn-outline-secondary btn-sm" type="button" disabled={visualEditing} title={visualEditing ? 'Finish visual editing before reloading the frame.' : undefined} onClick={() => setPreviewReload((value) => value + 1)}>Reload frame</button>
+              <button className="btn btn-outline-secondary btn-sm" type="button" disabled={visualEditing || markupEditing} title={visualEditing || markupEditing ? 'Finish editing before reloading the frame.' : undefined} onClick={() => setPreviewReload((value) => value + 1)}>Reload frame</button>
             </div>
           </div>
           {visualEditError ? <div className="alert alert-danger rounded-0 border-start-0 border-end-0 mb-0 py-2" role="alert">{visualEditError}</div> : null}
           {visualEditNotice ? <div className="alert alert-success rounded-0 border-start-0 border-end-0 mb-0 py-2" role="status">{visualEditNotice}</div> : null}
           {visualEditing ? <Suspense fallback={<div className="border-bottom p-2 small text-body-secondary">Loading visual editor…</div>}><VisualEditor ref={visualEditorRef} deckId={deck.id} iframeRef={previewIframeRef} enabled={visualEditing} disabled={lockedByOther || sending || visualFinishing} /></Suspense> : null}
+          {markupEditing ? <Suspense fallback={<div className="border-bottom p-2 small text-body-secondary">Loading markup mode…</div>}><MarkupEditor deckId={deck.id} iframeRef={previewIframeRef} enabled={markupEditing} disabled={lockedByOther || sending} annotations={annotations} setAnnotations={setAnnotations} onUseInPrompt={useMarkupInPrompt} /></Suspense> : null}
           <div className="d-flex flex-grow-1 align-items-center overflow-hidden bg-body-tertiary">
             <PreviewFrame src={previewUrl} workbench reloadToken={previewReload} iframeRef={previewIframeRef} />
           </div>
@@ -244,25 +273,33 @@ export function Workbench({ deck, currentUser, scaffolds = [], scaffoldsLoading 
               onSubmit={async (event) => {
                 event.preventDefault();
                 const value = instruction.trim();
-                if (!value || sending || lockedByOther) return;
+                if (sending || lockedByOther) return;
+                if (annotations.length && !annotationsReady) {
+                  setSendError('Add a comment to each markup note, or remove the incomplete note.');
+                  return;
+                }
+                if (!value && !annotationsReady) return;
+                const submittedInstruction = value || 'Apply the attached visual review notes.';
+                const submittedAnnotations = annotationsReady ? annotations : [];
                 setSending(true);
+                setMarkupEditing(false);
                 setSendError('');
                 setStreamStatus('starting');
                 setStreamText('');
                 setStreamThinking('');
                 setStreamTools([]);
-                setPendingMessage(value);
+                setPendingMessage(`${submittedInstruction}${submittedAnnotations.length ? `\n\n${submittedAnnotations.length} visual review ${submittedAnnotations.length === 1 ? 'note' : 'notes'} attached.` : ''}`);
                 setCurrentRunId('');
                 setInstruction('');
                 let targetSlide;
-                if (targetCurrentSlide) {
+                if (targetCurrentSlide && !submittedAnnotations.length) {
                   try {
                     const current = previewIframeRef.current?.contentWindow?.__deck?.current?.();
                     if (Number.isInteger(current) && current > 0) targetSlide = current;
                   } catch {}
                 }
                 try {
-	                  await onSend(value, (event) => {
+	                  await onSend(submittedInstruction, (event) => {
 	                    if (event.event === 'run') {
 	                      setCurrentRunId(event.data?.run?.id ?? '');
 	                      setActiveModel(event.data?.run?.model ?? '');
@@ -274,7 +311,8 @@ export function Workbench({ deck, currentUser, scaffolds = [], scaffoldsLoading 
 	                    if (event.event === 'tool_update' || event.event === 'tool_result') setStreamTools((current) => current.map((tool) => tool.id === event.data?.id ? { ...tool, output: event.data?.output, status: event.event === 'tool_result' ? (event.data?.isError ? 'failed' : 'complete') : 'working' } : tool));
 	                    if (event.event === 'file_change') setStreamStatus('preview updating');
 	                    if (event.event === 'done') setStreamStatus('done');
-	                  }, targetSlide, thinkingLevel);
+	                  }, targetSlide, thinkingLevel, submittedAnnotations);
+                  if (submittedAnnotations.length) setAnnotations([]);
                 } catch (error) {
                   setInstruction(value);
                   setSendError(error instanceof Error ? error.message : 'Instruction failed.');
@@ -292,13 +330,17 @@ export function Workbench({ deck, currentUser, scaffolds = [], scaffoldsLoading 
               }}
             >
 	              <label className="visually-hidden" htmlFor="instructionInput">Message</label>
-	              <textarea className="form-control border-0 bg-transparent shadow-none" id="instructionInput" rows={3} value={instruction} onChange={(event) => setInstruction(event.target.value)} onKeyDown={(event) => {
+	              {annotations.length ? <div className={`alert ${annotationsReady ? 'alert-info' : 'alert-warning'} d-flex flex-wrap align-items-center justify-content-between gap-2 py-2 px-3 mx-1 mb-1`} role="status">
+                  <span className="small"><strong>{annotations.length}</strong> visual review {annotations.length === 1 ? 'note' : 'notes'} attached{annotationsReady ? '.' : ' · Add a comment to each note.'}</span>
+                  <button className="btn btn-sm btn-link p-0" type="button" disabled={sending} onClick={() => setAnnotations([])}>Remove notes</button>
+                </div> : null}
+	              <textarea ref={instructionInputRef} className="form-control border-0 bg-transparent shadow-none" id="instructionInput" rows={3} value={instruction} onChange={(event) => setInstruction(event.target.value)} onKeyDown={(event) => {
                   if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
                   event.preventDefault();
                   if (!event.repeat && !sending && !lockedByOther) event.currentTarget.form?.requestSubmit();
                 }} aria-describedby="instruction-keyboard-hint" placeholder="Message the agent..." disabled={sending || lockedByOther} />
 	              <div className="form-check mx-2 mt-1 small">
-	                <input className="form-check-input" id="targetCurrentSlide" type="checkbox" checked={targetCurrentSlide} onChange={(event) => setTargetCurrentSlide(event.target.checked)} disabled={sending || lockedByOther} />
+	                <input className="form-check-input" id="targetCurrentSlide" type="checkbox" checked={targetCurrentSlide} onChange={(event) => setTargetCurrentSlide(event.target.checked)} disabled={sending || lockedByOther || annotations.length > 0} />
 	                <label className="form-check-label" htmlFor="targetCurrentSlide">Current slide only</label>
 	              </div>
               <div className="d-flex flex-wrap align-items-center gap-2 mt-2">
@@ -335,7 +377,7 @@ export function Workbench({ deck, currentUser, scaffolds = [], scaffoldsLoading 
                   {sending && currentRunId ? (
                     <button className="btn btn-sm btn-outline-danger rounded-pill" type="button" onClick={() => onCancel?.(currentRunId)}>Stop</button>
                   ) : null}
-                  <button className="btn btn-sm btn-primary rounded-circle p-2 d-inline-flex align-items-center" aria-label="Send message" title="Send message" disabled={sending || lockedByOther || !instruction.trim()} type="submit"><Icon name="send" size={18} /></button>
+                  <button className="btn btn-sm btn-primary rounded-circle p-2 d-inline-flex align-items-center" aria-label="Send message" title="Send message" disabled={sending || lockedByOther || (!instruction.trim() && !annotationsReady) || (annotations.length > 0 && !annotationsReady)} type="submit"><Icon name="send" size={18} /></button>
                 </div>
               </div>
             </form>

@@ -136,12 +136,12 @@ export async function sendInstruction(deckId, instruction, targetSlide) {
   return normalizeDeck(payload.deck ?? payload.data ?? payload);
 }
 
-export async function sendInstructionStream(deckId, instruction, onEvent = () => {}, targetSlide, thinkingLevel = 'low') {
+export async function sendInstructionStream(deckId, instruction, onEvent = () => {}, targetSlide, thinkingLevel = 'low', annotations = []) {
   const response = await fetch(`/api/decks/${encodeURIComponent(deckId)}/messages`, {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ instruction, ...(targetSlide ? { targetSlide } : {}), thinkingLevel }),
+    body: JSON.stringify({ instruction, ...(targetSlide ? { targetSlide } : {}), ...(annotations.length ? { annotations } : {}), thinkingLevel }),
   });
   if (!response.ok || !response.body) {
     const text = await response.text().catch(() => '');

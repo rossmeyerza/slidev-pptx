@@ -49,5 +49,6 @@ to client-facing GTM.
 
 ## Explicit non-goals (hold the line)
 
-Real-time CRDT co-editing, comments/annotations (v1.1 candidate), editable
-PPTX, public API, template marketplace, mobile authoring.
+Real-time CRDT co-editing, persistent collaborative comments, public API,
+template marketplace, and mobile authoring. Lightweight visual review notes are
+temporary agent prompt context, not a persistent comment system.

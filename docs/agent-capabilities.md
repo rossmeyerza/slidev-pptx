@@ -92,6 +92,11 @@ tool is available on every deck.
 ## Conversation and edit workflow
 
 - Use “Current slide only” to focus an instruction on the slide in the preview.
+- Use **Markup** to select slide elements and add review notes. **Add to prompt**
+  attaches the notes to the next request. The server sends the agent validated
+  Markdown with the slide source, element ID or DOM path, text, attributes, and
+  1280 × 720 bounds. Markup notes do not edit the deck and are not saved as a
+  history version. DeckHand clears submitted notes only after a successful run.
 - Select a thinking level for the next request.
 - Attach reference material for the agent to inspect.
 - Use Stop to cancel an active run.
