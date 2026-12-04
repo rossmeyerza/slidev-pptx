@@ -255,6 +255,10 @@ export const VisualEditor = forwardRef(function VisualEditor({ deckId, iframeRef
   const [fill, setFill] = useState('#ffffff');
   const [textColor, setTextColor] = useState('#18202f');
   const [fontSize, setFontSize] = useState('24');
+  const [opacity, setOpacity] = useState('100');
+  const [lineHeight, setLineHeight] = useState('1.2');
+  const [textAlign, setTextAlign] = useState('left');
+  const [verticalAlign, setVerticalAlign] = useState('top');
   const [outlineColor, setOutlineColor] = useState('#18202f');
   const [outlineWidth, setOutlineWidth] = useState('2');
   const [fontOptions, setFontOptions] = useState([]);
@@ -469,11 +473,22 @@ export const VisualEditor = forwardRef(function VisualEditor({ deckId, iframeRef
     setFill(colorToHex(style.backgroundColor, '#ffffff'));
     setTextColor(colorToHex(style.color, '#18202f'));
     setFontSize(String(Math.round(Number.parseFloat(style.fontSize) || 24)));
+    const computedOpacity = Number.parseFloat(style.opacity);
+    setOpacity(String(Math.round((Number.isFinite(computedOpacity) ? computedOpacity : 1) * 100)));
     const isLine = element.getAttribute('data-deck-shape') === 'line';
     setOutlineColor(colorToHex(isLine ? style.backgroundColor : style.borderTopColor, '#18202f'));
     setOutlineWidth(String(Math.round(Number.parseFloat(isLine ? style.height : style.borderTopWidth) || 0)));
     const currentFont = fontName(style.fontFamily).toLowerCase();
     setFontFamily(fontOptions.find((option) => fontName(option.value).toLowerCase() === currentFont)?.value ?? '');
+    if (textElements([element]).length) {
+      const computedFontSize = Number.parseFloat(style.fontSize) || 24;
+      const computedLineHeight = Number.parseFloat(style.lineHeight);
+      const ratio = Number.isFinite(computedLineHeight) ? computedLineHeight / computedFontSize : 1.2;
+      setLineHeight(String(Math.round(ratio * 100) / 100));
+      setTextAlign(['center', 'right'].includes(style.textAlign) ? style.textAlign : 'left');
+      const verticalValue = style.flexDirection === 'column' ? style.justifyContent : style.alignItems;
+      setVerticalAlign(verticalValue === 'center' ? 'center' : verticalValue === 'flex-end' || verticalValue === 'end' ? 'bottom' : 'top');
+    }
   }, [fontOptions, selected]);
 
   const addShape = useCallback((kind) => {
@@ -595,6 +610,36 @@ export const VisualEditor = forwardRef(function VisualEditor({ deckId, iframeRef
     persistElements(selected, Object.keys(styles)).catch(() => undefined);
     setStatus(summary);
   }, [disabled, persistElements, selected]);
+
+  const applyTextStyle = useCallback((styles, summary) => {
+    if (disabled || !selectedText.length) return;
+    selectedText.forEach((element) => Object.entries(styles).forEach(([name, value]) => element.style.setProperty(name, value)));
+    persistElements(selectedText, Object.keys(styles)).catch(() => undefined);
+    setStatus(summary);
+  }, [disabled, persistElements, selectedText]);
+
+  const applyOpacity = useCallback((value) => {
+    const percent = Math.max(0, Math.min(100, Number(value) || 0));
+    setOpacity(String(percent));
+    applyStyle({ opacity: String(percent / 100) }, 'Changed opacity.');
+  }, [applyStyle]);
+
+  const applyLineHeight = useCallback((value) => {
+    const next = Math.max(0.5, Math.min(4, Number(value) || 1.2));
+    setLineHeight(String(next));
+    applyTextStyle({ 'line-height': String(next) }, 'Changed line height.');
+  }, [applyTextStyle]);
+
+  const applyVerticalAlign = useCallback((value) => {
+    setVerticalAlign(value);
+    const justifyContent = value === 'center' ? 'center' : value === 'bottom' ? 'flex-end' : 'flex-start';
+    applyTextStyle({
+      display: 'flex',
+      'flex-direction': 'column',
+      'justify-content': justifyContent,
+      'align-items': 'stretch',
+    }, `Moved text to the ${value}.`);
+  }, [applyTextStyle]);
 
   const applyOutlineColor = useCallback((value) => {
     if (disabled || !selected.length) return;
@@ -815,7 +860,42 @@ export const VisualEditor = forwardRef(function VisualEditor({ deckId, iframeRef
             </label>
             <label className="visual-editor-field visual-editor-field-number">
               <span>Text size</span>
-              <span className="visual-editor-number-wrap"><input type="number" min="8" max="160" step="1" value={fontSize} aria-label="Text size" disabled={disabled || !selected.length} onChange={(event) => setFontSize(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} onBlur={() => applyStyle({ 'font-size': `${Math.max(8, Number(fontSize) || 24)}px` }, 'Changed text size.')} /><span>px</span></span>
+              <span className="visual-editor-number-wrap"><input type="number" min="8" max="160" step="1" value={fontSize} aria-label="Text size" disabled={disabled || !selectedText.length} onChange={(event) => setFontSize(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} onBlur={() => applyTextStyle({ 'font-size': `${Math.max(8, Number(fontSize) || 24)}px` }, 'Changed text size.')} /><span>px</span></span>
+            </label>
+            <label className="visual-editor-field visual-editor-field-number">
+              <span>Opacity</span>
+              <span className="visual-editor-number-wrap"><input type="number" min="0" max="100" step="1" value={opacity} aria-label="Opacity" disabled={disabled || !selected.length} onChange={(event) => setOpacity(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} onBlur={() => applyOpacity(opacity)} /><span>%</span></span>
+            </label>
+          </div>
+        </div>
+
+        <div className="visual-editor-separator" />
+
+        <div className="visual-editor-section" role="group" aria-label="Text layout">
+          <span className="visual-editor-section-label">Text layout</span>
+          <div className="visual-editor-property-list">
+            <label className="visual-editor-field visual-editor-field-number">
+              <span>Line height</span>
+              <span className="visual-editor-number-wrap"><input type="number" min="0.5" max="4" step="0.1" value={lineHeight} aria-label="Line height" disabled={disabled || !selectedText.length} onChange={(event) => setLineHeight(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} onBlur={() => applyLineHeight(lineHeight)} /><span>×</span></span>
+            </label>
+            <label className="visual-editor-field">
+              <span>Align</span>
+              <select className="form-select form-select-sm visual-editor-select" value={textAlign} aria-label="Text alignment" disabled={disabled || !selectedText.length} onChange={(event) => {
+                setTextAlign(event.target.value);
+                applyTextStyle({ 'text-align': event.target.value }, `Aligned text ${event.target.value}.`);
+              }}>
+                <option value="left">Left</option>
+                <option value="center">Centre</option>
+                <option value="right">Right</option>
+              </select>
+            </label>
+            <label className="visual-editor-field">
+              <span>Position</span>
+              <select className="form-select form-select-sm visual-editor-select" value={verticalAlign} aria-label="Vertical text position" disabled={disabled || !selectedText.length} onChange={(event) => applyVerticalAlign(event.target.value)}>
+                <option value="top">Top</option>
+                <option value="center">Centre</option>
+                <option value="bottom">Bottom</option>
+              </select>
             </label>
           </div>
         </div>
