@@ -121,6 +121,24 @@ export function startWorkbenchTour() {
         align: 'start',
       },
     },
+    {
+      element: '[data-tour="workbench-layouts"]',
+      popover: {
+        title: 'Choose a layout',
+        description: 'Open Layouts to browse and apply a layout to the current slide.',
+        side: 'bottom',
+        align: 'start',
+      },
+    },
+    {
+      element: '[data-tour="agent-guide"]',
+      popover: {
+        title: 'Explore the agent guide',
+        description: 'Open the Agent guide for examples and links to supported icons, diagrams, charts, annotations, and motion.',
+        side: 'bottom',
+        align: 'end',
+      },
+    },
   ].filter((step) => present(step.element));
   if (!steps.length) {
     markSeen(WORKBENCH_KEY);

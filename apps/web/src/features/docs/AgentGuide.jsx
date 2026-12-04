@@ -92,6 +92,7 @@ export function AgentGuide() {
           <GuideCard id="icons" icon="sparkles" title="Phosphor icons" summary="Use consistent duotone icons without a CDN or pasted SVG code.">
             <Prompt>Use small duotone Phosphor icons for speed, trust, and collaboration. Keep the icons the same size and let them inherit each card color.</Prompt>
             <p className="small text-body-secondary">The agent can search the local icon library for the exact name. Add a label when an icon has meaning without visible text.</p>
+            <p className="small mb-3"><a href="https://phosphoricons.com/" target="_blank" rel="noopener noreferrer">Browse Phosphor Icons <span aria-hidden="true">↗</span></a></p>
             <CodeExample>{'<ph-icon name="chart-bar" size="48" style="color:#2563eb"></ph-icon>'}</CodeExample>
           </GuideCard>
         </div>
@@ -105,6 +106,7 @@ export function AgentGuide() {
                 <tbody>{ROUGH_TYPES.map(([type, use]) => <tr key={type}><td><code>{type}</code></td><td className="small text-body-secondary">{use}</td></tr>)}</tbody>
               </table>
             </div>
+            <p className="small mb-3"><a href="https://roughnotation.com/" target="_blank" rel="noopener noreferrer">Rough Notation examples <span aria-hidden="true">↗</span></a></p>
             <CodeExample>{'<rough-notation type="highlight" color="#fde68a">Key point</rough-notation>'}</CodeExample>
           </GuideCard>
         </div>
@@ -113,6 +115,7 @@ export function AgentGuide() {
           <GuideCard id="diagrams" icon="share" title="Mermaid diagrams" summary="Turn a process, sequence, or relationship into a local static diagram.">
             <Prompt>Create a left-to-right Mermaid process diagram for Brief, Draft, Review, and Publish. Use the automatic theme and short labels.</Prompt>
             <p className="small text-body-secondary">Available themes are <code>auto</code>, <code>light</code>, and <code>dark</code>. The runtime blocks links, remote images, custom scripts, and Mermaid configuration directives.</p>
+            <p className="small mb-3"><a href="https://mermaid.js.org/" target="_blank" rel="noopener noreferrer">Mermaid documentation <span aria-hidden="true">↗</span></a></p>
             <CodeExample>{`<deck-diagram theme="auto" label="Review workflow" style="height:320px">
 flowchart LR
   Brief --> Draft --> Review --> Publish
@@ -127,6 +130,7 @@ flowchart LR
               {CHART_TYPES.map((type) => <span className="badge text-bg-light border" key={type}>{type}</span>)}
             </div>
             <p className="small text-body-secondary mb-3">Charts use validated JSON and local data. They do not use remote data, executable callbacks, zoom, or click filters.</p>
+            <p className="small mb-3"><a href="https://echarts.apache.org/" target="_blank" rel="noopener noreferrer">Apache ECharts documentation <span aria-hidden="true">↗</span></a></p>
             <CodeExample>{`<deck-chart aria-label="Revenue by region">
 {"xAxis":{"type":"value"},"yAxis":{"type":"category","data":["North","South"]},"series":[{"type":"bar","data":[42,31]}]}
 </deck-chart>`}</CodeExample>
@@ -178,6 +182,7 @@ flowchart LR
           <GuideCard id="reveals" icon="bolt" title="Reveals and motion" summary="Control when content appears and how slide elements move.">
             <Prompt>Reveal each recommendation on a separate click. Make each card rise into place over 350 milliseconds. Stagger the icons inside each card.</Prompt>
             <p className="small text-body-secondary">Use click steps for the story sequence. Use a named transition when the theme needs custom enter and exit styles. AnimXYZ can animate nested elements during a slide transition.</p>
+            <p className="small mb-3"><a href="https://animxyz.com/" target="_blank" rel="noopener noreferrer">AnimXYZ examples and documentation <span aria-hidden="true">↗</span></a></p>
             <CodeExample>{`<article data-click data-transition="rise">Next recommendation</article>
 
 <section xyz="fade left-5 duration-5 stagger-1">
@@ -191,6 +196,7 @@ flowchart LR
           <GuideCard id="tailwind" icon="palette" title="Tailwind utilities" summary="Use optional utilities that compile to static deck CSS during authoring.">
             <Prompt>Build this slide with Tailwind utilities. Use a two-column grid, 48 pixel padding, and a 24 pixel gap. Compile the classes when finished.</Prompt>
             <p className="small text-body-secondary">Deck utilities use the <code>tw:</code> prefix. The platform compiler generates static CSS. The agent cannot install npm packages, plugins, or custom Tailwind configuration.</p>
+            <p className="small mb-3"><a href="https://tailwindcss.com/docs" target="_blank" rel="noopener noreferrer">Tailwind CSS documentation <span aria-hidden="true">↗</span></a></p>
             <CodeExample>{'<div class="tw:grid tw:grid-cols-2 tw:gap-[24px] tw:p-[48px]">...</div>'}</CodeExample>
           </GuideCard>
         </div>

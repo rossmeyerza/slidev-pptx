@@ -161,7 +161,7 @@ export function App() {
         </a>
         <span className="topbar-context">{topbarContext(view, selectedDeck)}</span>
         <div className="ms-auto d-flex align-items-center gap-1">
-          <a className={`btn btn-sm btn-ghost-inverse d-inline-flex align-items-center gap-2${view === 'docs' ? ' active' : ''}`} href="/docs" onClick={(event) => { event.preventDefault(); navigateToView('docs'); }} aria-label="Agent guide" aria-current={view === 'docs' ? 'page' : undefined}>
+          <a className={`btn btn-sm btn-ghost-inverse d-inline-flex align-items-center gap-2${view === 'docs' ? ' active' : ''}`} href="/docs" onClick={(event) => { event.preventDefault(); navigateToView('docs'); }} aria-label="Agent guide" data-tour="agent-guide" aria-current={view === 'docs' ? 'page' : undefined}>
             <Icon name="docs" size={19} />
             <span className="d-none d-sm-inline">Agent guide</span>
           </a>
