@@ -26,6 +26,7 @@ const script = [
   `/* Apache ECharts\n${chartsLicense}\n${chartsNotice}\nD3\n${chartsD3License}\nZRender\n${zrenderLicense}\n*/`,
   await fs.readFile(path.join(chartsDir, 'dist/echarts.min.js'), 'utf8'),
   await fs.readFile('runtime/src/charts.js', 'utf8'),
+  await fs.readFile('runtime/src/audience.js', 'utf8'),
   `window.__phosphorCatalog = ${JSON.stringify(catalog)};`,
   await fs.readFile('runtime/src/elements.js', 'utf8'),
   await fs.readFile('runtime/src/reveals.js', 'utf8'),

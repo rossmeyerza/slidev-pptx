@@ -13,6 +13,11 @@
   `<deck-chart>` with validated JSON for charts. It renders static SVG. Do not
   allow deck-authored JavaScript, remote chart data, or executable callbacks.
   Keep runtime libraries and their licence notices in the generated runtime.
+- Live audience interactions use the trusted `<deck-poll>`,
+  `<deck-word-cloud>`, `<deck-quiz>`, and `<deck-qa>` elements. Deck files hold
+  the questions and options only. The platform owns join codes, WebSocket
+  messages, responses, votes, and presenter controls. Store session state
+  outside deck folders and deck Git history. Do not add deck-authored scripts.
 - Edit runtime sources under `runtime/src`. Run `npm run build:runtime` after a
   runtime change. Do not edit generated `runtime/runtime.js` or
   `runtime/runtime.css` by hand.

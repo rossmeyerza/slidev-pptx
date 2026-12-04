@@ -80,6 +80,7 @@ export function AgentGuide() {
           <a className="btn btn-sm btn-outline-secondary" href="#rough-notation">Rough Notation</a>
           <a className="btn btn-sm btn-outline-secondary" href="#diagrams">Diagrams</a>
           <a className="btn btn-sm btn-outline-secondary" href="#charts">Charts</a>
+          <a className="btn btn-sm btn-outline-secondary" href="#audience-interactions">Audience interactions</a>
           <a className="btn btn-sm btn-outline-secondary" href="#reveals">Reveals and motion</a>
           <a className="btn btn-sm btn-outline-secondary" href="#tailwind">Tailwind</a>
           <a className="btn btn-sm btn-outline-secondary" href="#references">References</a>
@@ -129,6 +130,47 @@ flowchart LR
             <CodeExample>{`<deck-chart aria-label="Revenue by region">
 {"xAxis":{"type":"value"},"yAxis":{"type":"category","data":["North","South"]},"series":[{"type":"bar","data":[42,31]}]}
 </deck-chart>`}</CodeExample>
+          </GuideCard>
+        </div>
+
+        <div className="col-12">
+          <GuideCard id="audience-interactions" icon="people" title="Live audience interactions" summary="Let the audience join from a phone and send responses to the presentation.">
+            <Prompt>Add a live poll that asks which priority matters most. Show the QR code and join code for this presentation. Reveal the results after the audience votes.</Prompt>
+            <p className="small text-body-secondary">Each presentation session has one QR code and join code. The audience scans the QR code or opens the join website, enters the code, and responds from a phone. The presentation receives updates over its live audience connection.</p>
+            <div className="table-responsive mb-3">
+              <table className="table table-sm align-middle mb-0">
+                <thead><tr><th scope="col">Element</th><th scope="col">Use</th></tr></thead>
+                <tbody>
+                  <tr><td><code>&lt;deck-poll&gt;</code></td><td className="small text-body-secondary">Collect votes from a set of choices.</td></tr>
+                  <tr><td><code>&lt;deck-word-cloud&gt;</code></td><td className="small text-body-secondary">Collect short answers and show repeated words.</td></tr>
+                  <tr><td><code>&lt;deck-quiz&gt;</code></td><td className="small text-body-secondary">Ask a question and reveal the correct answer when ready.</td></tr>
+                  <tr><td><code>&lt;deck-qa&gt;</code></td><td className="small text-body-secondary">Collect audience questions for moderation and display.</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div className="row g-3 mb-3">
+              <div className="col-12 col-lg-6">
+                <h3 className="h6 mb-2">Presenter controls</h3>
+                <ul className="small text-body-secondary mb-0 ps-3">
+                  <li className="mb-1">Open or close the interaction.</li>
+                  <li className="mb-1">Lock responses before showing results.</li>
+                  <li className="mb-1">Reveal live results or the quiz answer.</li>
+                  <li>Reset the responses before a new round.</li>
+                </ul>
+              </div>
+              <div className="col-12 col-lg-6">
+                <h3 className="h6 mb-2">Authoring rules</h3>
+                <ul className="small text-body-secondary mb-0 ps-3">
+                  <li className="mb-1">Ask the agent to add a trusted audience element to a slide.</li>
+                  <li className="mb-1">Keep prompts and choices short enough for a phone.</li>
+                  <li>Do not add deck-authored JavaScript or WebSocket code.</li>
+                </ul>
+              </div>
+            </div>
+            <CodeExample>{`<deck-poll question="Which priority matters most?" options="Speed,Quality,Trust"></deck-poll>
+<deck-word-cloud question="What should we improve?" max-words="40"></deck-word-cloud>
+<deck-quiz question="Which option is correct?" options="A,B,C" answer="B"></deck-quiz>
+<deck-qa question="What would you like to ask?"></deck-qa>`}</CodeExample>
           </GuideCard>
         </div>
 

@@ -15,6 +15,7 @@
     "build:web": "vite build --config apps/web/vite.config.js",
     "build:runtime": "node scripts/build-runtime.mjs",
     "test:runtime-elements": "npm run build:runtime && node --test scripts/runtime-elements.test.mjs scripts/runtime-charts.test.mjs",
+    "test:audience": "npm run build:server && node --test scripts/audience.test.mjs",
     "build:server": "npm run build:runtime && tsc -p apps/server/tsconfig.json",
     "backup:data": "bash scripts/backup-data.sh",
     "db:migrate": "npm run build:server && node apps/server/dist/db/migrate.js",
@@ -74,6 +75,7 @@
     "playwright": "^1.44.0",
     "pptxgenjs": "^3.12.0",
     "prism-color-variables": "1.0.1",
+    "qrcode": "^1.5.4",
     "react": "^19.2.7",
     "react-diff-view": "3.3.3",
     "react-dom": "^19.2.7",
@@ -84,6 +86,7 @@
     "rough-notation": "0.5.1",
     "tailwindcss": "4.3.3",
     "vue3-apexcharts": "^1.11.1",
+    "ws": "^8.21.3",
     "xstate": "^5.32.6"
   },
   "devDependencies": {
@@ -91,6 +94,8 @@
     "@types/node": "^20.0.0",
     "@types/nodemailer": "^8.0.1",
     "@types/pg": "^8.20.0",
+    "@types/qrcode": "^1.5.6",
+    "@types/ws": "^8.18.1",
     "@vitejs/plugin-react": "^5.2.0",
     "browser-sync": "^3.0.4",
     "concurrently": "^10.0.3",

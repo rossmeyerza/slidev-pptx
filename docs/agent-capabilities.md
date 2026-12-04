@@ -55,6 +55,10 @@ colours, and transitions. It can also use these built-in features:
 | Phosphor duotone icons | `<ph-icon name="chart-bar" size="48"></ph-icon>` |
 | Rough Notation | `<rough-notation type="highlight" color="#fde68a">Key point</rough-notation>` |
 | Mermaid diagrams | `<deck-diagram theme="auto">flowchart LR; A --> B</deck-diagram>` |
+| Live poll | `<deck-poll question="Pick one" options="A,B,C"></deck-poll>` |
+| Word cloud | `<deck-word-cloud question="One word?"></deck-word-cloud>` |
+| Live quiz | `<deck-quiz question="Pick one" options="A,B,C" answer="B"></deck-quiz>` |
+| Audience Q&A | `<deck-qa question="What would you like to ask?"></deck-qa>` |
 | Progressive reveals | `<p data-click>Next point</p>` or `data-click="2"` |
 | Named reveal transitions | `data-click data-transition="rise"` with matching CSS phase classes |
 | Nested slide animations | `xyz="fade up stagger-1"` on a slide, with `xyz-nested` children |
@@ -64,6 +68,11 @@ Icons inherit CSS colour. Diagram themes are `auto`, `light`, and `dark`.
 Diagrams and Rough Notation are static. Reveal transitions and AnimXYZ can be
 animated, with reduced-motion and export handling provided by the runtime.
 No CDN or author JavaScript is needed for these features.
+
+Live audience elements use one session for the deck. The presenter view shows
+a QR code and join code. Audience responses update over the platform WebSocket.
+The platform validates messages and stores session data outside deck files and
+deck Git history. See [live audience authoring](deck-authoring.md#live-audience-interactions).
 
 Optional Tailwind uses complete `tw:` classes and the `compile_tailwind` tool.
 Once enabled, the platform refreshes generated CSS before it saves an agent edit.

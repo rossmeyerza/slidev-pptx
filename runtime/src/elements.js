@@ -130,6 +130,7 @@
     await document.fonts.ready;
     await window.DeckDiagrams.refresh();
     await window.DeckCharts.refresh();
+    await window.DeckAudience.refresh();
     await new Promise(resolve => requestAnimationFrame(resolve));
     for (const node of document.querySelectorAll('rough-notation')) {
       if (node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden') draw(node);

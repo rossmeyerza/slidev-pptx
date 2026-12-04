@@ -18,6 +18,7 @@ import { withDeckOperation } from "../core/operations.js";
 
 import { requireDeckAccess, requireShareEditVisitor, shareVisitorUser } from './access.js';
 import { RuntimeEventHub } from './runtimeEvents.js';
+import { AudienceInteractionService } from '../decks/audience.js';
 
 export function createApiServices(config: AppConfig, pool: PgPool | null = null, logger: ServiceLogger = silentLogger) {
   const decks = new DeckStore(config, pool);
@@ -31,12 +32,13 @@ export function createApiServices(config: AppConfig, pool: PgPool | null = null,
   const settings = new SettingsService(config);
   const adminTools = new AdminToolService(decks);
   const runtimeEvents = new RuntimeEventHub();
+  const audience = new AudienceInteractionService(config);
   const loginRateLimiter = new RateLimiter(5, 15 * 60_000);
   const sharePasswordRateLimiter = new RateLimiter(10, 15 * 60_000);
   const runtimeShellDir = path.join(config.repoRoot, 'runtime');
   const router = new Router(async (req, res, handler) => {
     const pathname = req.urlObject.pathname;
-    if (req.method !== 'GET' && req.params.id && pathname.startsWith('/api/decks/') && !['/cancel', '/live', '/restart-preview'].some((suffix) => pathname.endsWith(suffix))) {
+    if (req.method !== 'GET' && req.params.id && pathname.startsWith('/api/decks/') && !['/cancel', '/live', '/restart-preview', '/audience/session'].some((suffix) => pathname.endsWith(suffix))) {
       const context = await auth.requireUser(req);
       await requireDeckAccess(decks, collaborators, req.params.id, context.user, 'view');
       await withDeckOperation(decks.deckPath(req.params.id), () => Promise.resolve(handler(req, res)));
@@ -52,7 +54,7 @@ export function createApiServices(config: AppConfig, pool: PgPool | null = null,
     }
     await handler(req, res);
   });
-  return { config, pool, decks, shares, collaborators, chat, agentRuns, exports, auth, mailer, settings, adminTools, runtimeEvents, loginRateLimiter, sharePasswordRateLimiter, runtimeShellDir, router, logger };
+  return { config, pool, decks, shares, collaborators, chat, agentRuns, exports, auth, mailer, settings, adminTools, runtimeEvents, audience, loginRateLimiter, sharePasswordRateLimiter, runtimeShellDir, router, logger };
 }
 
 export type ApiServices = ReturnType<typeof createApiServices>;

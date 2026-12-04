@@ -10,7 +10,7 @@ test('declarative icons and annotations render with scaling, navigation and hist
   const index = await fs.readFile('runtime/index.html', 'utf8');
   const css = await fs.readFile('runtime/runtime.css', 'utf8');
   const html = `<section class="slide"><div style="padding:80px;font-size:48px;color:rgb(37,99,235)"><ph-icon name="chart-bar" size="64" label="Chart"></ph-icon><rough-notation type="underline" color="red">First key point</rough-notation><p><rough-notation type="highlight" color="#fde68a">Highlight</rough-notation></p><ph-icon name="not-an-icon"></ph-icon></div></section>`;
-  const diagramHtml = html.replace('</section>', '<deck-diagram label="Workflow" style="position:absolute;left:650px;top:80px;width:550px;height:300px">flowchart LR\n A[Brief] --> B[Draft] --> C[Review]</deck-diagram><deck-chart label="Revenue" style="position:absolute;left:650px;top:400px;width:500px;height:240px">{"xAxis":{"type":"category","data":["Q1","Q2"]},"yAxis":{"type":"value"},"series":[{"type":"bar","data":[20,40]}]}</deck-chart></section>');
+  const diagramHtml = html.replace('</section>', '<deck-diagram label="Workflow" style="position:absolute;left:650px;top:80px;width:550px;height:300px">flowchart LR\n A[Brief] --> B[Draft] --> C[Review]</deck-diagram><deck-chart label="Revenue" style="position:absolute;left:650px;top:400px;width:500px;height:240px">{"xAxis":{"type":"category","data":["Q1","Q2"]},"yAxis":{"type":"value"},"series":[{"type":"bar","data":[20,40]}]}</deck-chart><deck-poll question="Choose a priority" options="Speed,Quality" style="position:absolute;left:40px;top:400px;width:560px;min-height:220px"></deck-poll></section>');
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const files = { '/runtime.js': ['text/javascript', runtime], '/runtime.css': ['text/css', css], '/theme.css': ['text/css', '.slide { width:1280px;height:720px;background:white; }'], '/deck.json': ['application/json', JSON.stringify({ title: 'Elements', slides: ['slides/1.html', 'slides/2.html'] })], '/slides/1.html': ['text/html', html], '/slides/2.html': ['text/html', html.replace('First key point', 'Second key point')] };
@@ -118,6 +118,8 @@ test('declarative icons and annotations render with scaling, navigation and hist
       assert.ok(await page.locator('.deck-stage .slide.is-active deck-chart svg path').count());
       assert.ok(await page.locator('.deck-stage .slide.is-active deck-diagram svg text').count());
       assert.equal(await page.locator('.deck-stage .slide.is-active deck-diagram foreignObject').count(), 0);
+      assert.equal(await page.locator('.deck-stage .slide.is-active deck-poll .deck-audience-heading h2').textContent(), 'Choose a priority');
+      assert.equal(await page.locator('.deck-stage .slide.is-active deck-poll .deck-audience-option').count(), 2);
       if (width === 1280 && !suffix && process.env.RUNTIME_ELEMENTS_SCREENSHOT) await page.screenshot({ path: process.env.RUNTIME_ELEMENTS_SCREENSHOT });
     }
     await page.evaluate(() => window.__deck.go(1));

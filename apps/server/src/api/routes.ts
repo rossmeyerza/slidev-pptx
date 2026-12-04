@@ -11,13 +11,21 @@ import { registerDeckRoutes } from './deckRoutes.js';
 import { registerShareRoutes } from './shareRoutes.js';
 import { registerExportRoutes } from './exportRoutes.js';
 import { registerHistoryRoutes } from './historyRoutes.js';
+import { registerAudienceRoutes } from './audienceRoutes.js';
+import type { ApiServices } from './services.js';
 
 /** Creates the API from domain route modules. */
 export function createApiRouter(config: AppConfig, pool: PgPool | null = null, logger: ServiceLogger = silentLogger): Router {
   const services = createApiServices(config, pool, logger);
+  return registerApiRoutes(services);
+}
+
+/** Registers routes on an existing service collection. */
+export function registerApiRoutes(services: ApiServices): Router {
   registerAuthRoutes(services);
   registerSettingsRoutes(services);
   registerRuntimeRoutes(services);
+  registerAudienceRoutes(services);
   registerDeckRoutes(services);
   registerHistoryRoutes(services);
   registerShareRoutes(services);

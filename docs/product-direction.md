@@ -43,6 +43,10 @@ rendered appearance. Native PPTX is an optional, lossy editable format.
   resize, style, add, and remove simple slide elements. It does not create a
   second canvas or JSON document model. A first drag converts a flow-layout
   element to fixed slide coordinates after the pointer is released.
+- **Live audience state is platform data.** Deck authors use trusted declarative
+  elements for polls, word clouds, quizzes, and Q&A. DeckHand owns the join
+  page, QR code, WebSocket protocol, validation, moderation, and response
+  storage. Session activity does not change deck files or deck Git history.
 - **Auth**: compatibility magic-link auth is the active path; the better-auth
   migration is parked, mounted only for Postgres deployments.
 

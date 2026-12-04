@@ -95,6 +95,53 @@ charts when they become visible. Previews and exports wait for chart rendering.
 Flattened exports preserve the appearance; SVG charts use the raster fallback
 in native PPTX exports and are not editable PowerPoint charts.
 
+## Live audience interactions
+
+Use trusted audience elements for polls, word clouds, quizzes, and Q&A. The
+audience uses one join code for the presentation. The active slide selects the
+active interaction.
+
+```html
+<deck-poll
+  interaction-id="strategy-priority"
+  question="Which priority matters most?"
+  options="Speed,Quality,Trust">
+</deck-poll>
+
+<deck-word-cloud
+  interaction-id="one-word"
+  question="Describe the proposal in one word">
+</deck-word-cloud>
+
+<deck-quiz
+  interaction-id="market-quiz"
+  question="Which market grew fastest?"
+  options="North,South,West"
+  answer="West">
+</deck-quiz>
+
+<deck-qa
+  interaction-id="closing-questions"
+  question="What would you like to ask?">
+</deck-qa>
+```
+
+Use an `interaction-id` that is unique in the deck. If it is absent, the
+runtime generates an ID from the slide number, element type, and position.
+Options are comma-separated. Use 2 to 12 options. A quiz `answer` must match
+one option.
+
+The presenter view shows the QR code, join code, live results, and controls.
+The presenter can open or close responses, show results to the audience,
+reveal a quiz answer, reset responses, and moderate Q&A items. A participant
+can change one poll, quiz, or word-cloud response. A participant can submit up
+to three Q&A items and can vote for visible items.
+
+Session data is not deck content. DeckHand stores join codes, responses, and
+votes outside the deck folder and its Git history. Exports show a static
+version of the interaction. Do not add JavaScript, WebSocket code, or a remote
+audience service to a deck.
+
 ## Build steps (progressive reveal)
 
 - Add `data-click` to any element that should appear on a click/keypress,

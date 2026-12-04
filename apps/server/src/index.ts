@@ -8,7 +8,9 @@ import pinoHttp from 'pino-http';
 import { toNodeHandler } from 'better-auth/node';
 import { loadConfig, fallbackStaticDir } from './core/config.js';
 import { sendError, serveStatic } from './core/http.js';
-import { createApiRouter, handleDeckHostRequest } from './api/routes.js';
+import { handleDeckHostRequest, registerApiRoutes } from './api/routes.js';
+import { createApiServices } from './api/services.js';
+import { attachAudienceSocket } from './api/audienceSocket.js';
 import { ensureDataDirs } from './core/storage.js';
 import { AuthService } from './auth/auth.js';
 import { createPgPool, runMigrations } from './db/db.js';
@@ -49,7 +51,9 @@ async function main(): Promise<void> {
     logger.fatal({ err }, 'uncaughtException');
     process.exit(1);
   });
-  const api = createApiRouter(config, pool, logger.child({ component: 'api' }));
+  const apiLogger = logger.child({ component: 'api' });
+  const services = createApiServices(config, pool, apiLogger);
+  const api = registerApiRoutes(services);
   const httpLogger = pinoHttp({ logger });
   const app = express();
   const betterAuthHandler = pool ? toNodeHandler(createBetterAuth(config, pool)) : null;
@@ -98,6 +102,7 @@ async function main(): Promise<void> {
   });
 
   const server = http.createServer(app);
+  attachAudienceSocket(server, services.audience, apiLogger);
   const sockets = new Set<import('node:net').Socket>();
   server.on('connection', (socket) => {
     sockets.add(socket);
